@@ -13,14 +13,16 @@ import (
 
 // ImageProxyServer 提供本地图片代理服务
 type ImageProxyServer struct {
-	server   *http.Server
-	port     int
-	selector *IPSelector
+	server     *http.Server
+	port       int
+	selector   *IPSelector
+	thumbnails *workshopThumbnailProxy
 }
 
 func NewImageProxyServer(selector *IPSelector) *ImageProxyServer {
 	return &ImageProxyServer{
-		selector: selector,
+		selector:   selector,
+		thumbnails: newWorkshopThumbnailProxy(selector),
 	}
 }
 
@@ -36,6 +38,7 @@ func (s *ImageProxyServer) Start() error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/proxy", s.handleProxy)
+	mux.HandleFunc("/thumbnail", s.thumbnails.serve)
 
 	s.server = &http.Server{
 		Handler: mux,
@@ -56,6 +59,11 @@ func (s *ImageProxyServer) GetProxyUrl(originalUrl string) string {
 		return originalUrl
 	}
 	return fmt.Sprintf("http://127.0.0.1:%d/proxy?url=%s", s.port, url.QueryEscape(originalUrl))
+}
+
+// WorkshopThumbnailURL provides a bounded Steam thumbnail for a known-large list cover.
+func (s *ImageProxyServer) WorkshopThumbnailURL(source string, preferIP bool) string {
+	return s.thumbnails.url(s.port, source, preferIP)
 }
 
 func (s *ImageProxyServer) handleProxy(w http.ResponseWriter, r *http.Request) {

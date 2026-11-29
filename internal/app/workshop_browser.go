@@ -30,24 +30,49 @@ type WorkshopQueryOptions struct {
 
 // WorkshopPreviewItem 列表页专用的精简结构
 type WorkshopPreviewItem struct {
-	PublishedFileId string `json:"publishedfileid"`
-	Title           string `json:"title"`
-	PreviewUrl      string `json:"preview_url"`
-	Author          string `json:"creator"` // 注意：Steam 有时返回的是 ID，可能需要二次查询用户名
-	FileType        int    `json:"file_type"`
-	Views           int    `json:"views"`
-	Subscriptions   int    `json:"subscriptions"`
-	Favorited       int    `json:"favorited"`
-	Tags            []struct {
+	PublishedFileId  string `json:"publishedfileid"`
+	Title            string `json:"title"`
+	PreviewUrl       string `json:"preview_url"`
+	ThumbnailURL     string `json:"thumbnail_url,omitempty"`
+	ThumbnailLimited bool   `json:"thumbnail_limited,omitempty"`
+	Author           string `json:"creator"` // 注意：Steam 有时返回的是 ID，可能需要二次查询用户名
+	FileType         int    `json:"file_type"`
+	Views            int    `json:"views"`
+	Subscriptions    int    `json:"subscriptions"`
+	Favorited        int    `json:"favorited"`
+	Tags             []struct {
 		Tag string `json:"tag"`
 	} `json:"tags"`
+}
+
+const workshopListCoverByteThreshold = 8 << 20
+
+type steamWorkshopListItem struct {
+	WorkshopPreviewItem
+	PreviewFileSize json.RawMessage `json:"preview_file_size"`
+}
+
+// Steam can return a decimal string; tolerate integer numbers and malformed or
+// absent metadata without rejecting the page. This is the cover, not the MOD file.
+func workshopPreviewFileSize(raw json.RawMessage) uint64 {
+	value := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(value, "\"") {
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return 0
+		}
+	}
+	size, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return size
 }
 
 // SteamMsgResponse 是 Steam API 的顶层包装
 type SteamMsgResponse struct {
 	Response struct {
-		PublishedFileDetails []WorkshopPreviewItem `json:"publishedfiledetails"`
-		Total                int                   `json:"total"`
+		PublishedFileDetails []steamWorkshopListItem `json:"publishedfiledetails"`
+		Total                int                     `json:"total"`
 	} `json:"response"`
 }
 
@@ -205,16 +230,23 @@ func (a *App) fetchWorkshopListWithOperation(operation apiOperation, opts Worksh
 		fmt.Println("[Workshop] Got 0 items")
 	}
 
-	finalResult := WorkshopListResult{
-		Items: result.Response.PublishedFileDetails,
-		Total: result.Response.Total,
+	rows := result.Response.PublishedFileDetails
+	finalResult := WorkshopListResult{Total: result.Response.Total}
+	if rows != nil {
+		finalResult.Items = make([]WorkshopPreviewItem, len(rows))
 	}
-
-	// Process images if preferred IP is enabled
-	if a.GetWorkshopPreferredIP() {
-		for i := range finalResult.Items {
-			finalResult.Items[i].PreviewUrl = a.processWorkshopImage(finalResult.Items[i].PreviewUrl)
+	preferredIP := a.GetWorkshopPreferredIP()
+	for i, row := range rows {
+		item := row.WorkshopPreviewItem
+		item.ThumbnailLimited = workshopPreviewFileSize(row.PreviewFileSize) > workshopListCoverByteThreshold
+		item.ThumbnailURL = ""
+		if item.ThumbnailLimited && a.proxyServer != nil {
+			item.ThumbnailURL = a.proxyServer.WorkshopThumbnailURL(item.PreviewUrl, preferredIP)
 		}
+		if preferredIP {
+			item.PreviewUrl = a.processWorkshopImage(item.PreviewUrl)
+		}
+		finalResult.Items[i] = item
 	}
 
 	// 写入缓存
