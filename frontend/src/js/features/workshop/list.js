@@ -313,6 +313,8 @@ function createWorkshopCard(item, measureOnly = false) {
   const isCollection = isWorkshopCollection(item);
   const card = document.createElement("div");
   card.className = `workshop-card${isCollection ? " collection" : ""}`;
+  const limited = item.thumbnail_limited === true;
+  const previewURL = limited ? item.thumbnail_url : item.preview_url || "assets/images/no-preview.png";
   const preview = measureOnly ? "" : `
             <div class="skeleton-image-placeholder">
                 <svg class="icon-svg" style="width: 32px; height: 32px; opacity: 0.5;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -321,14 +323,15 @@ function createWorkshopCard(item, measureOnly = false) {
                     <polyline points="21 15 16 10 5 21"></polyline>
                 </svg>
             </div>
-            <img src="${escapeHtml(item.preview_url || "assets/images/no-preview.png")}"
+            ${previewURL ? `<img src="${escapeHtml(previewURL)}"
                 loading="lazy" alt="${escapeHtml(item.title)}"
                 style="opacity: 0; transition: opacity 0.3s; position: relative; z-index: 2;"
-                onload="this.style.opacity='1'; this.parentElement.classList.remove('skeleton-anim'); this.previousElementSibling.style.display='none';">
+                onload="this.style.opacity='1'; this.parentElement.classList.remove('skeleton-anim'); this.previousElementSibling.style.display='none';"
+                ${limited ? `onerror="this.parentElement.classList.remove('skeleton-anim'); this.remove();"` : ""}>` : ""}
             ${isCollection ? '<span class="collection-card-tag">合集</span>' : ""}
         `;
   card.innerHTML = `
-            <div class="card-preview${measureOnly ? "" : " skeleton-anim"}">${preview}</div>
+            <div class="card-preview${!measureOnly && previewURL ? " skeleton-anim" : ""}">${preview}</div>
             <div class="card-info">
                 <div class="card-title">${escapeHtml(item.title)}</div>
                 <div class="card-meta">
