@@ -17,6 +17,7 @@ import { openLoadOrderEditor } from "../modals/load-order-editor.js";
 import {
   enableSelected,
   disableSelected,
+  exportFilesToZip,
   exportZipSelected,
   deleteSelected,
   moveSelected,
@@ -204,6 +205,7 @@ function buildSingleMenu(menu, file) {
     createMenuItem("加载顺序", loadOrderIconSvg, () => openLoadOrderEditor(file.name))
   );
   menu.appendChild(createMenuItem("解包", iconSvg("package"), () => unpackFile(file.path)));
+  menu.appendChild(createMenuItem("导出ZIP", iconSvg("package"), () => exportFilesToZip([file.path])));
 
   menu.appendChild(createMenuItem("打开位置", iconSvg("folderOpen"), () => openFileLocation(file.path)));
 

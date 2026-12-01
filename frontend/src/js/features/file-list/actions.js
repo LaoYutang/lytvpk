@@ -186,16 +186,19 @@ export async function disableAllMods(primaryTag = "") {
   );
 }
 
-export async function exportZipSelected() {
-  const selectedFiles = Array.from(appState.selectedFiles);
-  if (selectedFiles.length === 0) {
+export function exportZipSelected() {
+  return exportFilesToZip(Array.from(appState.selectedFiles));
+}
+
+export async function exportFilesToZip(filePaths) {
+  if (filePaths.length === 0) {
     showError("请先选择要导出的文件");
     return;
   }
 
   const confirmMessage = `
     <div style="display: flex; flex-direction: column; gap: 12px;">
-      <p>共选择了 ${selectedFiles.length} 个文件</p>
+      <p>共选择了 ${filePaths.length} 个文件</p>
       <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
         <input type="checkbox" id="export-include-extra" class="file-checkbox" checked>
         <span>缩略图与工坊信息(.meta)文件</span>
@@ -225,7 +228,7 @@ export async function exportZipSelected() {
 
       try {
         const result = await ExportVPKFilesToZip(
-          selectedFiles,
+          filePaths,
           includeExtra,
           renameToTitle
         );
