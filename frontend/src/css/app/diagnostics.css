@@ -107,30 +107,12 @@
   line-height: 1.55;
 }
 
-.diagnostics-status,
 .diagnostics-inline-status {
   display: inline-flex;
   align-items: center;
   border-radius: var(--radius-sm);
   font-size: 0.78rem;
   font-weight: 700;
-}
-
-.diagnostics-status {
-  flex-shrink: 0;
-  padding: 0.25rem 0.55rem;
-  color: var(--text-secondary);
-  background: var(--bg-app);
-  border: 1px solid var(--border-light);
-}
-
-.diagnostics-status.is-active {
-  color: var(--warning);
-  background: rgba(245, 158, 11, 0.1);
-  border-color: rgba(245, 158, 11, 0.22);
-}
-
-.diagnostics-inline-status {
   margin-top: var(--spacing-3);
   padding: 0.3rem 0.65rem;
   color: var(--primary);
