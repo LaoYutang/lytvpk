@@ -284,6 +284,10 @@ html.dark-mode .sp-wrap {
   font-size: var(--text-xs);
 }
 
+.sp-dialog .sp-support + .sp-support {
+  margin-top: var(--spacing-1);
+}
+
 .sp-support code {
   color: var(--text-secondary);
 }
