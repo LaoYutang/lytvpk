@@ -199,6 +199,8 @@ export function LoadSprayImportFiles(arg1:Array<string>):Promise<Array<app.Spray
 
 export function LogError(arg1:string,arg2:string,arg3:string):Promise<void>;
 
+export function LookupSteamPlayer(arg1:string):Promise<app.SteamPlayerLookupResult>;
+
 export function ManualRotateMods(arg1:app.RotationConfig):Promise<void>;
 
 export function MigrateLocalStorageConfig(arg1:app.LocalStorageMigrationPayload):Promise<void>;

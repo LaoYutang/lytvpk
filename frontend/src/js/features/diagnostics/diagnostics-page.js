@@ -8,6 +8,7 @@ export async function renderDiagnosticsPage({
   openVPKPackTool,
   openSprayTool,
   openSnapshotTool,
+  openSteamPlayerLookup,
   refreshFilesKeepFilter,
 } = {}) {
   const container = document.getElementById("diagnostics-page-content");
@@ -93,7 +94,7 @@ export async function renderDiagnosticsPage({
       <section class="toolbox-section">
         <div class="toolbox-section-header">
           <h3>通用工具</h3>
-          <p>用于处理单个 VPK 文件和常见文件维护操作。</p>
+          <p>用于查询玩家资料、处理单个 VPK 文件和执行常见维护操作。</p>
         </div>
         <div class="diagnostics-tool-grid">
           <section class="diagnostics-tool-card">
@@ -131,6 +132,7 @@ export async function renderDiagnosticsPage({
   appendMDMPReportTool(container, openMDMPReportTool);
   appendSnapshotTool(container, openSnapshotTool, refreshFilesKeepFilter);
   appendSprayTool(container, openSprayTool, refreshFilesKeepFilter);
+  prependSteamPlayerTool(container, openSteamPlayerLookup);
 
   document
     .getElementById("diagnostics-problem-scan-btn")
@@ -291,6 +293,57 @@ function appendSnapshotTool(container, openSnapshotTool, refreshFilesKeepFilter)
 
   card.append(icon, main, button);
   generalGrid.prepend(card);
+}
+
+function prependSteamPlayerTool(container, openSteamPlayerLookup) {
+  const generalGrid = container.querySelectorAll(".diagnostics-tool-grid")[1];
+  if (!generalGrid) return;
+
+  const card = document.createElement("section");
+  card.className = "diagnostics-tool-card";
+
+  const icon = document.createElement("div");
+  icon.className = "diagnostics-tool-icon is-general";
+  icon.appendChild(createSteamPlayerIcon());
+
+  const main = document.createElement("div");
+  main.className = "diagnostics-tool-main";
+  const row = document.createElement("div");
+  row.className = "diagnostics-tool-title-row";
+  const title = document.createElement("h3");
+  title.textContent = "Steam 玩家信息查询";
+  row.appendChild(title);
+  const description = document.createElement("p");
+  description.textContent = "查看公开 Steam 资料和《求生之路 2》统计，并对比多位玩家。";
+  main.append(row, description);
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "toolbox-steam-player-btn";
+  button.className = "btn btn-primary diagnostics-tool-action";
+  button.textContent = "打开查询";
+  button.addEventListener("click", () => openSteamPlayerLookup?.());
+
+  card.append(icon, main, button);
+  generalGrid.prepend(card);
+}
+
+function createSteamPlayerIcon() {
+  const svgNS = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(svgNS, "svg");
+  icon.classList.add("icon-svg");
+  icon.setAttribute("aria-hidden", "true");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("fill", "none");
+  icon.setAttribute("stroke", "currentColor");
+  icon.setAttribute("stroke-width", "2");
+  icon.setAttribute("stroke-linecap", "round");
+  icon.setAttribute("stroke-linejoin", "round");
+
+  const path = document.createElementNS(svgNS, "path");
+  path.setAttribute("d", "M8.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM3 19v-1.5A4.5 4.5 0 0 1 7.5 13H11m8.2 5.2L22 21m-2-5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z");
+  icon.appendChild(path);
+  return icon;
 }
 
 function createDumpIcon() {
