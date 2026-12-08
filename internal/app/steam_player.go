@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	steamPlayerLookupPath     = "/v1/steam/player"
+	steamPlayerLookupTimeout  = 12 * time.Second
 	steamPlayerMaxResponse    = 128 << 10
 	steamIndividualIDBase     = uint64(76561197960265728)
 	steamIndividualAccountMax = 1<<32 - 1
@@ -57,13 +57,14 @@ type SteamPlayerLookupResult struct {
 	Game              *SteamPlayerGameStats `json:"game,omitempty"`
 }
 
-// LookupSteamPlayer 通过 Relay 查询 Steam 公开资料及《求生之路 2》统计。
+// LookupSteamPlayer 通过设置中的 API 线路查询 Steam 公开资料及《求生之路 2》统计。
 func (a *App) LookupSteamPlayer(input string) SteamPlayerLookupResult {
 	steamID := normalizeSteamPlayerID(input)
 	if steamID == "" {
 		return invalidSteamPlayerID()
 	}
 
+	line := network.APILine(a.GetAPILine())
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -72,13 +73,12 @@ func (a *App) LookupSteamPlayer(input string) SteamPlayerLookupResult {
 	if a.restyClient != nil {
 		client = *a.restyClient.GetClient()
 	}
-	client.Timeout = network.APIRequestTimeout(network.APILineBackup, 0)
+	client.Timeout = network.APIRequestTimeout(line, steamPlayerLookupTimeout)
 	client.CheckRedirect = stopAPIRedirect
 
-	// 玩家接口固定走 Relay，独立于创意工坊的线路设置。
-	baseURL := network.EndpointsForAPILine(network.APILineBackup).WorkshopBaseURL
+	endpoint := network.EndpointsForAPILine(line).SteamPlayerURL
 	query := url.Values{"steamid64": {steamID}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+steamPlayerLookupPath+"?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+query.Encode(), nil)
 	if err != nil {
 		return steamPlayerRequestFailure(err)
 	}

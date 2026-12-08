@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"vpk-manager/internal/network"
 
 	"github.com/go-resty/resty/v2"
-	"vpk-manager/internal/network"
 )
 
 const steamPlayerFixtureID = "76561202255233021"
@@ -54,35 +56,78 @@ func TestNormalizeSteamPlayerID(t *testing.T) {
 	}
 }
 
-func TestSteamPlayerLookupUsesOnlyRelay(t *testing.T) {
-	const expectedURL = "https://lytvpk-backup.laoyutang.cn/v1/steam/player?steamid64=" + steamPlayerFixtureID
-	for _, line := range []network.APILine{network.APILinePrimary, network.APILineBackup} {
-		t.Run(string(line), func(t *testing.T) {
-			calls := 0
-			app := &App{
-				apiLine: line,
-				restyClient: resty.NewWithClient(&http.Client{
-					Transport: workshopRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-						calls++
-						if req.Method != http.MethodGet || req.URL.String() != expectedURL {
-							t.Fatalf("unexpected request: %s %s", req.Method, req.URL)
-						}
-						resp := workshopJSONResponse(req, `{}`)
-						resp.StatusCode = http.StatusTemporaryRedirect
-						resp.Header.Set("Location", "https://other.invalid/redirect")
-						return resp, nil
-					}),
-				}),
+func TestSteamPlayerLookupFollowsAPILine(t *testing.T) {
+	const (
+		primaryURL = "https://l4d2-workshop-api.laoyutang.cn/v1/steam/player?steamid64=" + steamPlayerFixtureID
+		backupURL  = "https://lytvpk-backup.laoyutang.cn/v1/steam/player?steamid64=" + steamPlayerFixtureID
+		timeout    = 12 * time.Second
+	)
+
+	preserveAPILineForTest(t)
+	app := newConfigTestApp(t)
+	var (
+		calls       int
+		lastRequest *http.Request
+		redirectTo  string
+	)
+	baseClient := &http.Client{
+		Timeout: 2 * time.Second,
+		Transport: workshopRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			lastRequest = req
+			resp := workshopJSONResponse(req, `{"status":"ok","player":{"steamid64":"`+steamPlayerFixtureID+`"}}`)
+			if redirectTo != "" {
+				resp.StatusCode = http.StatusTemporaryRedirect
+				resp.Header.Set("Location", redirectTo)
 			}
+			return resp, nil
+		}),
+	}
+	app.restyClient = resty.NewWithClient(baseClient)
+
+	for _, tc := range []struct {
+		name       string
+		changeTo   network.APILine
+		url        string
+		redirectTo string
+		wantStatus string
+	}{
+		{"default primary", "", primaryURL, "", "ok"},
+		{"switch to backup", network.APILineBackup, backupURL, "", "ok"},
+		{"backup redirects to primary", "", backupURL, primaryURL, "upstream_failure"},
+		{"switch back to primary", network.APILinePrimary, primaryURL, "", "ok"},
+		{"primary redirects to backup", "", primaryURL, backupURL, "upstream_failure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.changeTo != "" {
+				if err := app.SetAPILine(string(tc.changeTo)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			redirectTo = tc.redirectTo
+			priorCalls := calls
+			started := time.Now()
 			result := app.LookupSteamPlayer("[U:1:4294967293]")
-			if calls != 1 || result.Status != "upstream_failure" {
-				t.Fatalf("expected exactly one Relay request: calls=%d result=%+v", calls, result)
+			if calls != priorCalls+1 || result.Status != tc.wantStatus {
+				t.Fatalf("expected one request with status %q: calls=%d result=%+v", tc.wantStatus, calls-priorCalls, result)
 			}
-			result = app.LookupSteamPlayer("invalid")
-			if calls != 1 || result.Status != "invalid_steamid64" {
-				t.Fatalf("invalid ID must fail locally: calls=%d result=%+v", calls, result)
+			if lastRequest.Method != http.MethodGet || lastRequest.URL.String() != tc.url || lastRequest.Header.Get("Accept") != "application/json" {
+				t.Fatalf("unexpected request: %s %s Accept=%q", lastRequest.Method, lastRequest.URL, lastRequest.Header.Get("Accept"))
+			}
+			deadline, ok := lastRequest.Context().Deadline()
+			if !ok || deadline.Before(started.Add(timeout)) || deadline.After(time.Now().Add(timeout)) {
+				t.Fatalf("unexpected deadline for selected line: %v (present=%v)", deadline, ok)
 			}
 		})
+	}
+
+	priorCalls := calls
+	result := app.LookupSteamPlayer("invalid")
+	if calls != priorCalls || result.Status != "invalid_steamid64" {
+		t.Fatalf("invalid ID must fail locally: calls=%d result=%+v", calls-priorCalls, result)
+	}
+	if baseClient.Timeout != 2*time.Second || baseClient.CheckRedirect != nil {
+		t.Fatal("player lookup changed the shared client")
 	}
 }
 
@@ -169,12 +214,16 @@ func TestSteamPlayerLookupReturnsSafeStatusMessages(t *testing.T) {
 		{errors.New(sentinel), "network_error"},
 		{context.DeadlineExceeded, "request_timeout"},
 	} {
+		calls := 0
 		app := &App{restyClient: resty.NewWithClient(&http.Client{
-			Transport: workshopRoundTripFunc(func(*http.Request) (*http.Response, error) { return nil, tc.err }),
+			Transport: workshopRoundTripFunc(func(*http.Request) (*http.Response, error) {
+				calls++
+				return nil, tc.err
+			}),
 		})}
 		got := app.LookupSteamPlayer(steamPlayerFixtureID)
-		if got.Status != tc.wantStatus || strings.Contains(got.Message, sentinel) {
-			t.Fatalf("unexpected transport failure: %+v", got)
+		if calls != 1 || got.Status != tc.wantStatus || strings.Contains(got.Message, sentinel) {
+			t.Fatalf("unexpected transport failure: calls=%d result=%+v", calls, got)
 		}
 	}
 }

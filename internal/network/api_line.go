@@ -17,8 +17,10 @@ const (
 	APILinePrimary APILine = "primary"
 	APILineBackup  APILine = "backup"
 
-	bridgeWorkshopBaseURL = "https://l4d2-workshop-api.laoyutang.cn/v1"
+	bridgeAPIBaseURL      = "https://l4d2-workshop-api.laoyutang.cn"
+	bridgeWorkshopBaseURL = bridgeAPIBaseURL + "/v1"
 	backupAPIBaseURL      = "https://lytvpk-backup.laoyutang.cn"
+	steamPlayerAPIPath    = "/v1/steam/player"
 )
 
 // APIEndpoints contains only the fixed public metadata API destinations.
@@ -28,6 +30,7 @@ type APIEndpoints struct {
 	ParseURL        string
 	MapBaseURL      string
 	IPPoolURL       string
+	SteamPlayerURL  string
 }
 
 // NormalizeAPILine defaults an unset preference to the primary line.
@@ -59,6 +62,7 @@ func EndpointsForAPILine(line APILine) APIEndpoints {
 			ParseURL:        backupAPIBaseURL + "/parse",
 			MapBaseURL:      backupAPIBaseURL + "/maps/",
 			IPPoolURL:       backupAPIBaseURL + "/ips",
+			SteamPlayerURL:  backupAPIBaseURL + steamPlayerAPIPath,
 		}
 	}
 	return APIEndpoints{
@@ -66,6 +70,7 @@ func EndpointsForAPILine(line APILine) APIEndpoints {
 		ParseURL:        bridgeWorkshopBaseURL + "/parse",
 		MapBaseURL:      "https://l4d2-maps.laoyutang.cn/",
 		IPPoolURL:       "https://lytvpk-get-ips.laoyutang.cn/",
+		SteamPlayerURL:  bridgeAPIBaseURL + steamPlayerAPIPath,
 	}
 }
 
