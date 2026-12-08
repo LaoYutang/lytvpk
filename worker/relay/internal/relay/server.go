@@ -237,6 +237,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	copyResponseHeaders(w.Header(), response.header)
+	if dest.name == "steam_player" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	if response.problem != "" {
 		upstreamFailure = response.status >= 500
 		fail(response.status, response.problem)

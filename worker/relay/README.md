@@ -21,11 +21,14 @@ worker/relay/
 | `GET /detail` | `https://l4d2-workshop-api.laoyutang.cn/v1/detail` | `https://l4d2-workshop.laoyutang.cn/detail` |
 | `GET /updates?ids=ID,ID`（每批 1–100 个正整数工坊 ID） | `https://l4d2-workshop-api.laoyutang.cn/v1/updates` | `https://l4d2-workshop.laoyutang.cn/updates` |
 | `POST /parse`，兼容 `POST /` | `https://l4d2-workshop-api.laoyutang.cn/v1/parse` | `https://l4d2-workshop-parse.laoyutang.cn/` |
+| `GET /v1/steam/player?steamid64=ID` | `https://l4d2-workshop-api.laoyutang.cn/v1/steam/player` | — |
 | `GET /maps/{mapCode}` | `https://l4d2-maps.laoyutang.cn/{mapCode}` | — |
 | `GET /ips` | `https://lytvpk-get-ips.laoyutang.cn/` | — |
 | `GET /healthz` | 本地进程健康检查 | — |
 
 工坊请求先访问 Bridge。遇到网络故障、Bridge 超时、HTTP 500、502、503、504 或无法作为成功结果读取的响应时，Relay 在剩余预算内访问一次对应的旧 Worker。合法空页、条目缺失和明确的 HTTP 4xx（含 400、429）直接返回。HTTP 重定向由调用方处理。Relay 保留所选上游的有效响应正文及 `Retry-After` 等响应头。
+
+玩家查询只接受一个 `steamid64`，范围为 `76561197960265729` 至 `76561202255233023`。Relay 直接转发到 Bridge，保留上游状态码、正文和 `Retry-After`，并设置 `Cache-Control: no-store`。反向代理的访问日志应只记录路径，省略含 SteamID64 的查询串。
 
 工坊上游请求只携带允许的内容协商与缓存请求头，使用 `Accept-Encoding: identity` 获取可按大小上限校验的 JSON。解析接受非空 JSON ID 数组，兼容整数和数字字符串。回退时复用已校验的请求体原始字节。地图名返回上游文本。`/ips` 只允许 `domain=cdn.steamusercontent.com`，`format` 可用 `entries` 或省略。客户端取消会终止排队或当前上游请求。输入、请求体和响应体都有上限，逐用户及全局令牌桶、并发上限和有界等待队列共同控制开销。
 
