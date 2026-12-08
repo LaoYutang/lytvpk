@@ -45,9 +45,6 @@ export async function renderDiagnosticsPage({
             <div class="diagnostics-tool-main">
               <div class="diagnostics-tool-title-row">
                 <h3>问题 Mod 查找</h3>
-                <span class="diagnostics-status ${problemScanActive ? "is-active" : ""}">
-                  ${problemScanActive ? "查找中" : "待开始"}
-                </span>
               </div>
               <p>按二分法保留当前测试半区，逐轮缩小单个问题 Mod 的范围。</p>
               ${
@@ -66,7 +63,6 @@ export async function renderDiagnosticsPage({
             <div class="diagnostics-tool-main">
               <div class="diagnostics-tool-title-row">
                 <h3>Mod 冲突检测</h3>
-                <span class="diagnostics-status">可检测</span>
               </div>
               <p>扫描当前 Mod 文件覆盖关系，按严重程度查看可能冲突的文件组。</p>
             </div>
@@ -80,7 +76,6 @@ export async function renderDiagnosticsPage({
             <div class="diagnostics-tool-main">
               <div class="diagnostics-tool-title-row">
                 <h3>Mod 模型面数检测</h3>
-                <span class="diagnostics-status">可检测</span>
               </div>
               <p>读取启用和创意工坊 Mod 内模型的 LOD0 顶点数与三角形数量，快速定位高面数资源。</p>
             </div>
@@ -102,7 +97,6 @@ export async function renderDiagnosticsPage({
             <div class="diagnostics-tool-main">
               <div class="diagnostics-tool-title-row">
                 <h3>VPK 解包</h3>
-                <span class="diagnostics-status">可使用</span>
               </div>
               <p>选择一个系统中的 VPK 文件，再选择目标位置，按 VPK 内部目录结构解包到同名文件夹。</p>
             </div>
@@ -116,7 +110,6 @@ export async function renderDiagnosticsPage({
             <div class="diagnostics-tool-main">
               <div class="diagnostics-tool-title-row">
                 <h3>VPK 打包</h3>
-                <span class="diagnostics-status">可使用</span>
               </div>
               <p>选择一个目录（VPK 根目录，即 materials/scripts 等的父目录），打包为 .vpk 文件，可放入 addons 或自选位置。</p>
             </div>
@@ -199,10 +192,7 @@ function appendMDMPReportTool(container, openMDMPReportTool) {
   row.className = "diagnostics-tool-title-row";
   const title = document.createElement("h3");
   title.textContent = "崩溃转储查看器";
-  const status = document.createElement("span");
-  status.className = "diagnostics-status";
-  status.textContent = "可解析";
-  row.append(title, status);
+  row.appendChild(title);
   const desc = document.createElement("p");
   desc.textContent =
     "选择 .mdmp 或 .dmp 文件，查看异常、线程、模块、内存范围和原始 stream 信息。";
@@ -236,10 +226,7 @@ function appendSprayTool(container, openSprayTool, refreshFilesKeepFilter) {
   row.className = "diagnostics-tool-title-row";
   const title = document.createElement("h3");
   title.textContent = "喷漆制作";
-  const status = document.createElement("span");
-  status.className = "diagnostics-status";
-  status.textContent = "可制作";
-  row.append(title, status);
+  row.appendChild(title);
   const desc = document.createElement("p");
   desc.textContent = "导入图片或 GIF，预览并保存 VTF/VMT 喷漆文件。";
   main.append(row, desc);
@@ -275,10 +262,7 @@ function appendSnapshotTool(container, openSnapshotTool, refreshFilesKeepFilter)
   row.className = "diagnostics-tool-title-row";
   const title = document.createElement("h3");
   title.textContent = "Mod 快照";
-  const status = document.createElement("span");
-  status.className = "diagnostics-status";
-  status.textContent = "可恢复";
-  row.append(title, status);
+  row.appendChild(title);
   const desc = document.createElement("p");
   desc.textContent = "保存当前启用状态或完整备份，恢复前可预览每一项文件变化。";
   main.append(row, desc);
