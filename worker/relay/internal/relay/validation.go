@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 )
 
+const steamPlayerPath = "/v1/steam/player"
+
 var (
 	workshopID = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 	mapCode    = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$`)
@@ -35,6 +37,8 @@ func selectRoute(r *http.Request) route {
 		return route{"updates", "GET", "l4d2-workshop.laoyutang.cn", "/updates", nil}
 	case "/parse", "/":
 		return route{"parse", "POST", "l4d2-workshop-parse.laoyutang.cn", "/", nil}
+	case steamPlayerPath:
+		return route{"steam_player", http.MethodGet, bridgeHost, steamPlayerPath, nil}
 	case "/ips":
 		return route{"ips", "GET", "lytvpk-get-ips.laoyutang.cn", "/", nil}
 	default:
@@ -86,6 +90,12 @@ func validateQuery(r *http.Request, dest *route) error {
 			if !validID(id) {
 				return fmt.Errorf("invalid update workshop ID")
 			}
+		}
+	case "steam_player":
+		allowed = map[string]bool{"steamid64": true}
+		id := q.Get("steamid64")
+		if len(id) != 17 || !validID(id) || id < "76561197960265729" || id > "76561202255233023" {
+			return fmt.Errorf("invalid SteamID64")
 		}
 	case "maps":
 		code := strings.TrimPrefix(dest.path, "/")
