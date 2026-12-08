@@ -95,7 +95,7 @@ function queryForm() {
     id: "sp-id-input",
     class: "sp-input",
     placeholder: "输入 Steam ID",
-    "aria-describedby": "sp-formats",
+    "aria-describedby": "sp-formats sp-cache-note",
     spellcheck: "false",
     autocomplete: "off",
   });
@@ -106,7 +106,9 @@ function queryForm() {
     "支持 ", element("code", {}, "SteamID64"),
     element("span", { class: "sp-divider" }, "·"), element("code", {}, "Steam2"),
     element("span", { class: "sp-divider" }, "·"), element("code", {}, "Steam3"));
-  return element("form", { id: "sp-form", class: "sp-search" }, label, row, formats);
+  const cacheNote = element("p", { id: "sp-cache-note", class: "sp-support" },
+    "完整结果和「未找到玩家」的结果，服务端默认缓存 1 小时。");
+  return element("form", { id: "sp-form", class: "sp-search" }, label, row, formats, cacheNote);
 }
 
 function queryError() {
