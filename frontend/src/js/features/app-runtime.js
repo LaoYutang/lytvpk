@@ -19,6 +19,7 @@ import { openVPKUnpackTool } from "./diagnostics/vpk-unpack.js";
 import { openMDMPReportTool } from "./diagnostics/mdmp-report.js";
 import { openVPKPackTool } from "./diagnostics/vpk-pack.js";
 import { openSnapshotTool } from "./diagnostics/snapshot-tool.js";
+import { openSteamPlayerLookup } from "./diagnostics/steam-player-lookup.js";
 import {
   importSprayFiles,
   importSprayPaths,
@@ -239,6 +240,7 @@ import {
   GetWorkshopWatchLaterStorage,
   SaveWorkshopWatchLaterStorage,
   GetProblemModScanSession,
+  LookupSteamPlayer,
   SelectDirectory,
   GetSnapshotDirectory,
   SetSnapshotDirectory,
@@ -679,6 +681,11 @@ function setupSettingsAndAboutListeners() {
         openVPKPackTool,
         openSprayTool,
         openSnapshotTool,
+        openSteamPlayerLookup: () => openSteamPlayerLookup({
+          lookupPlayer: LookupSteamPlayer,
+          copyText: ClipboardSetText,
+          openExternal: BrowserOpenURL,
+        }),
         refreshFilesKeepFilter,
       });
     } else if (page === "about") {

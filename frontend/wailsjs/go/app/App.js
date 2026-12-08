@@ -390,6 +390,10 @@ export function LogError(arg1, arg2, arg3) {
   return window['go']['app']['App']['LogError'](arg1, arg2, arg3);
 }
 
+export function LookupSteamPlayer(arg1) {
+  return window['go']['app']['App']['LookupSteamPlayer'](arg1);
+}
+
 export function ManualRotateMods(arg1) {
   return window['go']['app']['App']['ManualRotateMods'](arg1);
 }
