@@ -40,7 +40,8 @@ func TestAPILineEndpointsAndTimeouts(t *testing.T) {
 	if primary.WorkshopBaseURL != "https://l4d2-workshop-api.laoyutang.cn/v1" ||
 		primary.ParseURL != "https://l4d2-workshop-api.laoyutang.cn/v1/parse" ||
 		primary.MapBaseURL != "https://l4d2-maps.laoyutang.cn/" ||
-		primary.IPPoolURL != "https://lytvpk-get-ips.laoyutang.cn/" {
+		primary.IPPoolURL != "https://lytvpk-get-ips.laoyutang.cn/" ||
+		primary.SteamPlayerURL != "https://l4d2-workshop-api.laoyutang.cn/v1/steam/player" {
 		t.Fatalf("unexpected primary endpoints: %+v", primary)
 	}
 	backup := EndpointsForAPILine(APILineBackup)
@@ -52,6 +53,7 @@ func TestAPILineEndpointsAndTimeouts(t *testing.T) {
 		{backup.ParseURL, "/parse"},
 		{backup.MapBaseURL, "/maps/"},
 		{backup.IPPoolURL, "/ips"},
+		{backup.SteamPlayerURL, "/v1/steam/player"},
 	} {
 		parsed, err := url.Parse(test.rawURL)
 		if err != nil || parsed.Scheme != "https" || parsed.Host != "lytvpk-backup.laoyutang.cn" || parsed.Path != test.path || parsed.RawQuery != "" || parsed.User != nil {
