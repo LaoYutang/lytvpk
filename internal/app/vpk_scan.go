@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -162,7 +163,12 @@ func (a *App) vpkScanOptionsLocked() vpkScanOptions {
 
 func (a *App) logVPKScanError(path string, err error) {
 	if a.ctx != nil {
-		a.LogError("VPK解析", err.Error(), path)
+		info := ErrorInfo{Type: "VPK解析", Message: err.Error(), File: path}
+		var archiveErr *parser.ArchiveFormatError
+		if errors.As(err, &archiveErr) {
+			info.ArchiveFormat = archiveErr.Format
+		}
+		a.emitError(info)
 	} else {
 		log.Printf("无法扫描 VPK %s: %v", path, err)
 	}

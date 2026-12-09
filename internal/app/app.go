@@ -43,9 +43,10 @@ type ProgressInfo struct {
 
 // ErrorInfo 错误信息
 type ErrorInfo struct {
-	Type    string `json:"type"`
-	Message string `json:"message"`
-	File    string `json:"file"`
+	Type          string `json:"type"`
+	Message       string `json:"message"`
+	File          string `json:"file"`
+	ArchiveFormat string `json:"archiveFormat,omitempty"`
 }
 
 // VPKFileCache 缓存的VPK文件信息
