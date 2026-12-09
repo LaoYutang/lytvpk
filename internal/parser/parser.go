@@ -25,6 +25,14 @@ func ParseVPKFile(filePath string) (*VPKFile, error) {
 
 	archive, err := opener.ReadArchive()
 	if err != nil {
+		// The pinned vpk reader has no sentinel for its invalid-magic error.
+		if strings.HasPrefix(err.Error(), "vpk: invalid magic: ") {
+			if file, openErr := opener.Dir(); openErr == nil {
+				if format := probeArchiveFormat(file); format != "" {
+					return nil, &ArchiveFormatError{Format: format, cause: err}
+				}
+			}
+		}
 		return nil, err
 	}
 
