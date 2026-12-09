@@ -626,6 +626,10 @@ export function StartProblemModScan() {
   return window['go']['app']['App']['StartProblemModScan']();
 }
 
+export function StartProblemModScanWithFixed(arg1) {
+  return window['go']['app']['App']['StartProblemModScanWithFixed'](arg1);
+}
+
 export function SubmitProblemModScanResult(arg1) {
   return window['go']['app']['App']['SubmitProblemModScanResult'](arg1);
 }

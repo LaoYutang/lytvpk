@@ -3,11 +3,11 @@ export namespace app {
 	export class APILineStatus {
 	    line: string;
 	    ipPoolFallback: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new APILineStatus(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.line = source["line"];
@@ -263,11 +263,11 @@ export namespace app {
 	    downloads: boolean;
 	    downloadLossRisk: boolean;
 	    downloadIdentityUnknown: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DownloadExitRisk(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.downloads = source["downloads"];
@@ -324,11 +324,11 @@ export namespace app {
 	    vpkPaths: string[];
 	    hasResources: boolean;
 	    error: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DroppedFolderInfo(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
@@ -340,17 +340,17 @@ export namespace app {
 	export class DropFolderInspection {
 	    addonsDir: string;
 	    folders: DroppedFolderInfo[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DropFolderInspection(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.addonsDir = source["addonsDir"];
 	        this.folders = this.convertValues(source["folders"], DroppedFolderInfo);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -397,11 +397,11 @@ export namespace app {
 	    path: string;
 	    folderAction: string;
 	    vpkPaths: string[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DropImportRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
@@ -449,6 +449,7 @@ export namespace app {
 		    return a;
 		}
 	}
+	
 	export class LocalStorageMigrationPayload {
 	    config: string;
 	    theme: string;
@@ -859,6 +860,9 @@ export namespace app {
 	    rootDir: string;
 	    round: number;
 	    originalEnabled: ProblemModScanItem[];
+	    fixedMods?: ProblemModScanItem[];
+	    phase?: string;
+	    finding?: string;
 	    currentCandidates: ProblemModScanItem[];
 	    currentDisabled: ProblemModScanItem[];
 	    currentEnabled: ProblemModScanItem[];
@@ -879,6 +883,9 @@ export namespace app {
 	        this.rootDir = source["rootDir"];
 	        this.round = source["round"];
 	        this.originalEnabled = this.convertValues(source["originalEnabled"], ProblemModScanItem);
+	        this.fixedMods = this.convertValues(source["fixedMods"], ProblemModScanItem);
+	        this.phase = source["phase"];
+	        this.finding = source["finding"];
 	        this.currentCandidates = this.convertValues(source["currentCandidates"], ProblemModScanItem);
 	        this.currentDisabled = this.convertValues(source["currentDisabled"], ProblemModScanItem);
 	        this.currentEnabled = this.convertValues(source["currentEnabled"], ProblemModScanItem);
@@ -1416,11 +1423,11 @@ export namespace app {
 	    damage?: number;
 	    accuracy_percent?: number;
 	    headshot_rate_percent?: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SteamPlayerWeaponStats(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.shots = source["shots"];
@@ -1436,18 +1443,18 @@ export namespace app {
 	    playtime_seconds?: number;
 	    overview?: Record<string, number>;
 	    weapons?: Record<string, SteamPlayerWeaponStats>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SteamPlayerGameStats(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.playtime_seconds = source["playtime_seconds"];
 	        this.overview = source["overview"];
 	        this.weapons = this.convertValues(source["weapons"], SteamPlayerWeaponStats, true);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1470,11 +1477,11 @@ export namespace app {
 	    steamid64: string;
 	    nickname?: string;
 	    avatar_url?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SteamPlayerProfile(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.steamid64 = source["steamid64"];
@@ -1488,11 +1495,11 @@ export namespace app {
 	    retry_after_seconds?: number;
 	    player?: SteamPlayerProfile;
 	    game?: SteamPlayerGameStats;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SteamPlayerLookupResult(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.status = source["status"];
@@ -1501,7 +1508,7 @@ export namespace app {
 	        this.player = this.convertValues(source["player"], SteamPlayerProfile);
 	        this.game = this.convertValues(source["game"], SteamPlayerGameStats);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1520,8 +1527,8 @@ export namespace app {
 		    return a;
 		}
 	}
-
-
+	
+	
 	export class UpdateCheckResult {
 	    total_updates: number;
 	    new_detected: number;
@@ -1826,11 +1833,11 @@ export namespace app {
 	export class WorkshopIPSettings {
 	    enabled: boolean;
 	    fixedIP: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new WorkshopIPSettings(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.enabled = source["enabled"];
@@ -1841,6 +1848,8 @@ export namespace app {
 	    publishedfileid: string;
 	    title: string;
 	    preview_url: string;
+	    thumbnail_url?: string;
+	    thumbnail_limited?: boolean;
 	    creator: string;
 	    file_type: number;
 	    views: number;
@@ -1857,6 +1866,8 @@ export namespace app {
 	        this.publishedfileid = source["publishedfileid"];
 	        this.title = source["title"];
 	        this.preview_url = source["preview_url"];
+	        this.thumbnail_url = source["thumbnail_url"];
+	        this.thumbnail_limited = source["thumbnail_limited"];
 	        this.creator = source["creator"];
 	        this.file_type = source["file_type"];
 	        this.views = source["views"];

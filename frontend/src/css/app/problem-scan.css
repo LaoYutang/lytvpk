@@ -134,10 +134,194 @@
   line-height: 1.5;
 }
 
+.problem-scan-fixed-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.problem-scan-fixed-entry-copy strong {
+  color: var(--text-primary);
+  font-size: 0.9rem;
+}
+
+.problem-scan-fixed-entry-copy p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.problem-scan-fixed-entry-actions,
+.problem-scan-fixed-dialog-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.problem-scan-fixed-count,
+.problem-scan-fixed-draft-count {
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.problem-scan-fixed-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(36rem, calc(100vw - 2rem));
+  height: min(34rem, calc(100dvh - 2rem));
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-2xl);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-2xl);
+}
+
+.problem-scan-fixed-dialog[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.problem-scan-fixed-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.5);
+  backdrop-filter: blur(4px);
+}
+
+.problem-scan-fixed-dialog-header {
+  padding: 20px 22px 0;
+}
+
+.problem-scan-fixed-dialog-header h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1.1rem;
+  line-height: 1.35;
+}
+
+.problem-scan-fixed-search {
+  padding: 14px 22px;
+}
+
+.problem-scan-fixed-query {
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 11px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.problem-scan-fixed-query::placeholder {
+  color: var(--text-tertiary);
+}
+
+.problem-scan-fixed-query:focus-visible {
+  border-color: var(--primary);
+  outline: 2px solid color-mix(in srgb, var(--primary) 35%, transparent);
+  outline-offset: 1px;
+}
+
+.problem-scan-fixed-options {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border-top: 1px solid var(--border-light);
+}
+
+.problem-scan-fixed-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--border-light);
+  cursor: pointer;
+}
+
+.problem-scan-fixed-option[hidden] {
+  display: none;
+}
+
+.problem-scan-fixed-option:hover {
+  background: color-mix(in srgb, var(--primary) 6%, var(--bg-app));
+}
+
+.problem-scan-fixed-option:has(input:checked) {
+  background: color-mix(in srgb, var(--primary) 10%, var(--bg-app));
+  box-shadow: inset 3px 0 var(--primary);
+}
+
+.problem-scan-fixed-option:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.problem-scan-fixed-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.problem-scan-fixed-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--border-light);
+  background: var(--bg-surface);
+}
+
+@media (max-width: 480px) {
+  .problem-scan-fixed-entry {
+    flex-wrap: wrap;
+  }
+
+  .problem-scan-fixed-dialog-header,
+  .problem-scan-fixed-search,
+  .problem-scan-fixed-option,
+  .problem-scan-fixed-dialog-footer {
+    padding-inline: 14px;
+  }
+
+  .problem-scan-fixed-dialog-footer {
+    flex-wrap: wrap;
+  }
+
+  .problem-scan-fixed-dialog-actions {
+    margin-inline-start: auto;
+  }
+}
+
 .problem-scan-progress {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+}
+
+.problem-scan-progress.has-fixed-mods {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .problem-scan-stat {
@@ -174,6 +358,11 @@
   gap: 14px;
   padding: 16px 16px 12px;
   border-bottom: 1px solid var(--border-light);
+}
+
+.problem-scan-round-title .problem-scan-round-guidance {
+  margin-bottom: 4px;
+  color: var(--text-primary);
 }
 
 .problem-scan-candidate-list {
@@ -366,6 +555,10 @@
   .problem-scan-note-grid,
   .problem-scan-progress {
     grid-template-columns: 1fr;
+  }
+
+  .problem-scan-progress.has-fixed-mods {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .problem-scan-candidate {
