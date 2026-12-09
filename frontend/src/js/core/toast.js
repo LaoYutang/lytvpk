@@ -1,4 +1,7 @@
 // Toast 通知系统
+import { OpenFileLocation } from "../../../wailsjs/go/app/App.js";
+
+const archiveFormats = new Set(["ZIP", "7z", "RAR"]);
 
 let errorQueue = [];
 let errorTimer = null;
@@ -21,42 +24,83 @@ export function processErrorQueue() {
   const errors = [...errorQueue];
   errorQueue = []; // 清空队列
 
+  const firstError = errors[0];
+  const type = firstError.type === "VPK解析" ? "解析错误" : firstError.type;
+  const message = document.createDocumentFragment();
+  const title = document.createElement("strong");
+  title.textContent = errors.length === 1 ? type : `${type} (共${errors.length}个文件)`;
+  message.append(title, document.createElement("br"));
+
   if (errors.length === 1) {
-    const errorInfo = errors[0];
-    let title = errorInfo.type === "VPK解析" ? "解析错误" : errorInfo.type;
-    let msg = `<strong>${title}</strong><br>`;
-
-    if (errorInfo.file) {
-      const fileName = errorInfo.file.split(/[\\/]/).pop();
-      msg += `文件名：${fileName}<br>内容：${errorInfo.message}`;
-    } else {
-      msg += `内容：${errorInfo.message}`;
+    if (firstError.file) {
+      appendErrorFileName(message, firstError.file);
     }
-    showError(msg, 5000);
-  } else {
-    // 多个错误聚合显示
-    const type = errors[0].type === "VPK解析" ? "解析错误" : errors[0].type;
-    let msg = `<strong>${type} (共${errors.length}个文件)</strong><br>`;
-
-    // 显示前3个详情
-    const maxShow = 3;
-    for (let i = 0; i < Math.min(errors.length, maxShow); i++) {
-      const err = errors[i];
-      const fileName = err.file ? err.file.split(/[\\/]/).pop() : "未知文件";
-      msg += `<div style="margin-top:4px; border-bottom:1px solid rgba(255,255,255,0.1); padding-bottom:2px;">
-            文件名：${fileName}<br>
-            <span style="opacity:0.8; font-size:0.9em;">内容：${err.message}</span>
-        </div>`;
-    }
-
-    if (errors.length > maxShow) {
-      msg += `<div style="margin-top:4px; font-style:italic;">...以及其他 ${
-        errors.length - maxShow
-      } 个文件</div>`;
-    }
-
-    showError(msg, 8000); // 多个错误显示时间长一点
+    appendErrorDetail(message, firstError);
+    showError(message, 5000);
+    return;
   }
+
+  const rows = document.createElement("div");
+  const maxShow = 3;
+  for (const [index, error] of errors.entries()) {
+    // 压缩包告警的定位入口也需要显示在合并后的通知中。
+    if (index >= maxShow && !isArchiveError(error)) {
+      continue;
+    }
+    const row = document.createElement("div");
+    row.className = "toast-error-row";
+    appendErrorFileName(row, error.file);
+    const detail = document.createElement("span");
+    detail.className = "toast-error-detail";
+    appendErrorDetail(detail, error);
+    row.append(detail);
+    rows.append(row);
+  }
+
+  if (rows.childElementCount > maxShow) {
+    rows.className = "toast-error-scroll";
+  }
+  message.append(rows);
+  const omitted = errors.length - rows.childElementCount;
+  if (omitted > 0) {
+    const summary = document.createElement("div");
+    summary.className = "toast-error-summary";
+    summary.textContent = `...以及其他 ${omitted} 个文件`;
+    message.append(summary);
+  }
+  showError(message, 8000);
+}
+
+function appendErrorFileName(container, path) {
+  const fileName = path ? path.split(/[\\/]/).pop() : "未知文件";
+  container.append(`文件名：${fileName}`, document.createElement("br"));
+}
+
+function isArchiveError({ type, file, archiveFormat }) {
+  return type === "VPK解析" && Boolean(file) && archiveFormats.has(archiveFormat);
+}
+
+function appendErrorDetail(container, error) {
+  if (!isArchiveError(error)) {
+    container.append(`内容：${error.message}`);
+    return;
+  }
+
+  container.append(`内容：文件后缀为 .vpk，实际是 ${error.archiveFormat} 压缩包。`);
+  const action = document.createElement("button");
+  action.type = "button";
+  action.className = "toast-error-action";
+  action.textContent = "点击查看";
+  action.title = "在文件夹中选中此文件";
+  action.addEventListener("click", async () => {
+    try {
+      await OpenFileLocation(error.file);
+    } catch (openError) {
+      console.error("打开文件位置失败:", openError);
+      showError("打开文件位置失败，请确认文件仍在原位置。");
+    }
+  });
+  container.append(action);
 }
 
 export function showError(message, duration = 3000) {
@@ -91,6 +135,7 @@ export function showInfo(message) {
 function createToast(message, type = "info", duration = 3000) {
   const container = getToastContainer();
   const toast = document.createElement("div");
+  const hasDOMMessage = message instanceof DocumentFragment;
   const normalizedType = ["success", "error", "info"].includes(type) ? type : "info";
   const titleMap = {
     success: "Success",
@@ -103,10 +148,13 @@ function createToast(message, type = "info", duration = 3000) {
     <div class="toast-icon" aria-hidden="true">${getToastIcon(normalizedType)}</div>
     <div class="toast-body">
       <div class="toast-title">${titleMap[normalizedType]}</div>
-      <div class="toast-message">${message}</div>
+      <div class="toast-message">${hasDOMMessage ? "" : message}</div>
     </div>
     <button class="toast-close" type="button" aria-label="Close">&times;</button>
   `;
+  if (hasDOMMessage) {
+    toast.querySelector(".toast-message").append(message);
+  }
 
   const removeToast = () => {
     if (!toast.parentNode) return;

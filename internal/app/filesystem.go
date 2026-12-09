@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	rt "runtime"
 	"strings"
 
 	"vpk-manager/internal/serveraddress"
@@ -208,14 +207,16 @@ func (a *App) SelectFiles() ([]string, error) {
 
 // LogError 记录错误
 func (a *App) LogError(errorType, message, file string) {
-	errorInfo := ErrorInfo{
+	a.emitError(ErrorInfo{
 		Type:    errorType,
 		Message: message,
 		File:    file,
-	}
+	})
+}
 
-	log.Printf("[%s] %s: %s", errorType, file, message)
-	runtime.EventsEmit(a.ctx, "error", errorInfo)
+func (a *App) emitError(info ErrorInfo) {
+	log.Printf("[%s] %s: %s", info.Type, info.File, info.Message)
+	runtime.EventsEmit(a.ctx, "error", info)
 }
 
 // ValidateDirectory 验证目录是否有效
@@ -304,38 +305,19 @@ func (a *App) OpenFileLocation(filePath string) error {
 	}
 
 	// 检查文件是否存在
-	if _, statErr := os.Stat(cleanPath); os.IsNotExist(statErr) {
-		return fmt.Errorf("文件不存在: %s", cleanPath)
-	}
-
-	// 根据操作系统打开文件管理器
-	var cmd *exec.Cmd
-	switch rt.GOOS {
-	case "windows":
-		// Windows: 使用 explorer 并选中文件
-		// 尝试先替换掉正斜杠
-		winPath := strings.ReplaceAll(cleanPath, "/", "\\")
-
-		// 如果路径包含逗号，explorer /select,path 会失败，因为逗号是分隔符
-		if strings.Contains(winPath, ",") {
-			// 如果包含逗号，/select, 可能无法工作。尝试只打开文件夹
-			cmd = exec.Command("explorer", filepath.Dir(winPath))
-		} else {
-			cmd = exec.Command("explorer", "/select,", winPath)
+	if _, statErr := os.Stat(cleanPath); statErr != nil {
+		if os.IsNotExist(statErr) {
+			return fmt.Errorf("文件不存在: %s", cleanPath)
 		}
-	case "darwin":
-		// macOS: 使用 open 并选中文件
-		cmd = exec.Command("open", "-R", cleanPath)
-	case "linux":
-		// Linux: 使用 xdg-open 打开目录
-		dir := filepath.Dir(cleanPath)
-		cmd = exec.Command("xdg-open", dir)
-	default:
-		return fmt.Errorf("不支持的操作系统: %s", rt.GOOS)
+		return fmt.Errorf("无法访问文件位置: %w", statErr)
 	}
 
-	err = cmd.Start()
+	cmd, err := openFileLocationCommand(cleanPath)
 	if err != nil {
+		return err
+	}
+
+	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("打开文件位置失败: %s", err.Error())
 	}
 
