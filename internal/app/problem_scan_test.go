@@ -128,6 +128,189 @@ func TestProblemModScanSessionJSONRoundTrip(t *testing.T) {
 	}
 }
 
+func TestProblemModScanFixedModOutcomes(t *testing.T) {
+	tests := []struct {
+		name        string
+		firstGroup  string
+		secondGroup string
+		alone       string
+		wantStatus  string
+		wantFinding string
+		wantSuspect string
+	}{
+		{
+			name: "individual", firstGroup: "still_exists", alone: "still_exists",
+			wantStatus: problemScanStatusFound, wantFinding: problemScanFindingIndividual, wantSuspect: "b.vpk",
+		},
+		{
+			name: "fixed conflict in complementary group", firstGroup: "gone", secondGroup: "still_exists", alone: "gone",
+			wantStatus: problemScanStatusFound, wantFinding: problemScanFindingFixedConflict, wantSuspect: "a.vpk",
+		},
+		{
+			name: "neither group reproduces", firstGroup: "gone", secondGroup: "gone",
+			wantStatus: problemScanStatusInconclusive,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := newProblemScanTestApp(t)
+			mods := []string{"a.vpk", "b.vpk", "fixed-a.vpk", "fixed-b.vpk"}
+			for _, name := range mods {
+				addProblemScanTestMod(t, app, name)
+			}
+
+			session, err := app.StartProblemModScanWithFixed([]string{"FIXED-B.vpk", "fixed-a.vpk"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !session.Active || session.Phase != problemScanPhaseFixedBaseline ||
+				len(session.FixedMods) != 2 || len(session.CurrentCandidates) != 2 {
+				t.Fatalf("unexpected fixed baseline: %+v", session)
+			}
+			assertProblemScanLocation(t, app, "a.vpk", false)
+			assertProblemScanLocation(t, app, "b.vpk", false)
+			assertProblemScanLocation(t, app, "fixed-a.vpk", true)
+			assertProblemScanLocation(t, app, "fixed-b.vpk", true)
+
+			session = submitProblemScanTestResult(t, app, "gone")
+			if !session.Active || session.Phase != problemScanPhaseGroup || session.Round != 2 {
+				t.Fatalf("unexpected first group: %+v", session)
+			}
+			assertProblemScanLocation(t, app, "a.vpk", false)
+			assertProblemScanLocation(t, app, "b.vpk", true)
+			assertProblemScanLocation(t, app, "fixed-a.vpk", true)
+			assertProblemScanLocation(t, app, "fixed-b.vpk", true)
+
+			session = submitProblemScanTestResult(t, app, tt.firstGroup)
+			if tt.secondGroup != "" {
+				if !session.Active || session.Phase != problemScanPhaseGroup || session.Round != 3 {
+					t.Fatalf("expected to test the complementary group: %+v", session)
+				}
+				assertProblemScanLocation(t, app, "a.vpk", true)
+				assertProblemScanLocation(t, app, "b.vpk", false)
+				assertProblemScanLocation(t, app, "fixed-a.vpk", true)
+				assertProblemScanLocation(t, app, "fixed-b.vpk", true)
+				session = submitProblemScanTestResult(t, app, tt.secondGroup)
+			}
+
+			if tt.alone != "" {
+				if !session.Active || session.Phase != problemScanPhaseCandidateAlone ||
+					len(session.CurrentEnabled) != 1 || session.CurrentEnabled[0].Name != tt.wantSuspect {
+					t.Fatalf("expected candidate-alone verification: %+v", session)
+				}
+				loaded := app.GetProblemModScanSession()
+				if loaded.Phase != problemScanPhaseCandidateAlone || len(loaded.FixedMods) != 2 {
+					t.Fatalf("candidate-alone phase was not persisted: %+v", loaded)
+				}
+				for _, name := range mods {
+					assertProblemScanLocation(t, app, name, name == tt.wantSuspect)
+				}
+				session = submitProblemScanTestResult(t, app, tt.alone)
+			}
+
+			if session.Active || session.Status != tt.wantStatus || session.Finding != tt.wantFinding || session.Message == "" {
+				t.Fatalf("unexpected result: %+v", session)
+			}
+			if tt.wantSuspect == "" {
+				if session.SuspiciousMod != nil {
+					t.Fatalf("inconclusive result identified a suspect: %+v", session)
+				}
+			} else if session.SuspiciousMod == nil || session.SuspiciousMod.Name != tt.wantSuspect {
+				t.Fatalf("unexpected suspect: %+v", session)
+			}
+			for _, name := range mods {
+				assertProblemScanLocation(t, app, name, true)
+			}
+			if app.GetProblemModScanSession().Active {
+				t.Fatal("completed scan still active")
+			}
+		})
+	}
+}
+
+func TestProblemModScanFixedBaselineStops(t *testing.T) {
+	app := newProblemScanTestApp(t)
+	addProblemScanTestMod(t, app, "a.vpk")
+	addProblemScanTestMod(t, app, "b.vpk")
+	if _, err := app.StartProblemModScanWithFixed([]string{"a.vpk"}); err != nil {
+		t.Fatal(err)
+	}
+	session := submitProblemScanTestResult(t, app, "still_exists")
+	if session.Active || session.Status != problemScanStatusFixedProblem || session.SuspiciousMod != nil {
+		t.Fatalf("expected a fixed-group result without a suspect: %+v", session)
+	}
+	assertProblemScanLocation(t, app, "a.vpk", true)
+	assertProblemScanLocation(t, app, "b.vpk", true)
+
+	if _, err := app.StartProblemModScanWithFixed([]string{"a.vpk", "b.vpk"}); err != nil {
+		t.Fatal(err)
+	}
+	session = submitProblemScanTestResult(t, app, "gone")
+	if session.Active || session.Status != problemScanStatusInconclusive || session.SuspiciousMod != nil {
+		t.Fatalf("expected to stop after validating all fixed mods: %+v", session)
+	}
+	assertProblemScanLocation(t, app, "a.vpk", true)
+	assertProblemScanLocation(t, app, "b.vpk", true)
+}
+
+func TestProblemModScanCancelCandidateAlone(t *testing.T) {
+	app := newProblemScanTestApp(t)
+	addProblemScanTestMod(t, app, "a.vpk")
+	addProblemScanTestMod(t, app, "fixed.vpk")
+	disabledPath := filepath.Join(app.rootDir, "disabled", "previously-disabled.vpk")
+	if err := os.WriteFile(disabledPath, []byte("already disabled"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.StartProblemModScanWithFixed([]string{"fixed.vpk"}); err != nil {
+		t.Fatal(err)
+	}
+
+	session := submitProblemScanTestResult(t, app, "gone")
+	if !session.Active || session.Phase != problemScanPhaseGroup || len(session.CurrentEnabled) != 2 {
+		t.Fatalf("the only candidate should be verified with the fixed group first: %+v", session)
+	}
+	session = submitProblemScanTestResult(t, app, "still_exists")
+	if session.Phase != problemScanPhaseCandidateAlone {
+		t.Fatalf("expected candidate-alone verification before cancel: %+v", session)
+	}
+	assertProblemScanLocation(t, app, "fixed.vpk", false)
+
+	session, err := app.RestoreProblemModScan()
+	if err != nil || session.Status != problemScanStatusRestored {
+		t.Fatalf("cancel failed: %+v, %v", session, err)
+	}
+	assertProblemScanLocation(t, app, "a.vpk", true)
+	assertProblemScanLocation(t, app, "fixed.vpk", true)
+	assertProblemScanLocation(t, app, "previously-disabled.vpk", false)
+	if app.GetProblemModScanSession().Active {
+		t.Fatal("canceled scan still active")
+	}
+}
+
+func TestProblemModScanRejectsStaleFixedSelection(t *testing.T) {
+	app := newProblemScanTestApp(t)
+	addProblemScanTestMod(t, app, "a.vpk")
+	addProblemScanTestMod(t, app, "b.vpk")
+
+	if _, err := app.StartProblemModScanWithFixed([]string{"removed.vpk"}); err == nil {
+		t.Fatal("expected stale selection to be rejected")
+	}
+	assertProblemScanLocation(t, app, "a.vpk", true)
+	assertProblemScanLocation(t, app, "b.vpk", true)
+	if app.GetProblemModScanSession().Active {
+		t.Fatal("rejected selection started a scan")
+	}
+}
+
+func submitProblemScanTestResult(t *testing.T, app *App, result string) ProblemModScanSession {
+	t.Helper()
+	session, err := app.SubmitProblemModScanResult(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
 func newProblemScanTestApp(t *testing.T) *App {
 	t.Helper()
 	rootDir := t.TempDir()

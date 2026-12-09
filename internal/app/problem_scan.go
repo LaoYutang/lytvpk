@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -13,10 +14,22 @@ import (
 )
 
 const (
-	problemScanStatusNone     = "none"
-	problemScanStatusActive   = "active"
-	problemScanStatusFound    = "found"
-	problemScanStatusRestored = "restored"
+	problemScanStatusNone         = "none"
+	problemScanStatusActive       = "active"
+	problemScanStatusFound        = "found"
+	problemScanStatusRestored     = "restored"
+	problemScanStatusFixedProblem = "fixed_problem"
+	problemScanStatusInconclusive = "inconclusive"
+
+	problemScanPhaseFixedBaseline  = "fixed_baseline"
+	problemScanPhaseGroup          = "group"
+	problemScanPhaseCandidateAlone = "candidate_alone"
+
+	problemScanFindingIndividual    = "individual"
+	problemScanFindingFixedConflict = "fixed_conflict"
+
+	problemScanResultStillExists = "still_exists"
+	problemScanResultGone        = "gone"
 )
 
 type ProblemModScanItem struct {
@@ -36,6 +49,9 @@ type ProblemModScanSession struct {
 	RootDir           string               `json:"rootDir"`
 	Round             int                  `json:"round"`
 	OriginalEnabled   []ProblemModScanItem `json:"originalEnabled"`
+	FixedMods         []ProblemModScanItem `json:"fixedMods,omitempty"`
+	Phase             string               `json:"phase,omitempty"`
+	Finding           string               `json:"finding,omitempty"`
 	CurrentCandidates []ProblemModScanItem `json:"currentCandidates"`
 	CurrentDisabled   []ProblemModScanItem `json:"currentDisabled"`
 	CurrentEnabled    []ProblemModScanItem `json:"currentEnabled"`
@@ -47,6 +63,9 @@ type ProblemModScanSession struct {
 }
 
 func (a *App) GetProblemModScanSession() ProblemModScanSession {
+	a.vpkScanMu.Lock()
+	defer a.vpkScanMu.Unlock()
+
 	session, err := a.loadProblemModScanSession()
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -62,23 +81,38 @@ func (a *App) GetProblemModScanSession() ProblemModScanSession {
 }
 
 func (a *App) StartProblemModScan() (ProblemModScanSession, error) {
+	return a.StartProblemModScanWithFixed(nil)
+}
+
+func (a *App) StartProblemModScanWithFixed(fixedNames []string) (ProblemModScanSession, error) {
+	a.vpkScanMu.Lock()
+	defer a.vpkScanMu.Unlock()
+
+	if active, err := a.loadProblemModScanSession(); err == nil && active.Active {
+		return active, nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return emptyProblemModScanSession(), fmt.Errorf("读取上次查找状态失败: %w", err)
+	}
+
 	if strings.TrimSpace(a.rootDir) == "" {
 		return emptyProblemModScanSession(), fmt.Errorf("请先选择 addons 目录")
 	}
-
-	files := a.GetVPKFiles()
-	candidates := make([]ProblemModScanItem, 0)
-	for _, file := range files {
+	original := make([]ProblemModScanItem, 0)
+	for _, file := range a.GetVPKFiles() {
 		if file.Enabled && file.Location == "root" {
-			candidates = append(candidates, problemScanItemFromVPK(file))
+			original = append(original, problemScanItemFromVPK(file))
 		}
 	}
-	sortProblemScanItems(candidates)
-
-	if len(candidates) == 0 {
+	sortProblemScanItems(original)
+	if len(original) == 0 {
 		return emptyProblemModScanSession(), fmt.Errorf("当前没有可参与查找的已启用根目录 Mod")
 	}
-	if err := a.validateProblemScanItems(candidates); err != nil {
+	if err := a.validateProblemScanItems(original); err != nil {
+		return emptyProblemModScanSession(), err
+	}
+
+	fixed, err := selectFixedProblemScanItems(original, fixedNames)
+	if err != nil {
 		return emptyProblemModScanSession(), err
 	}
 
@@ -88,84 +122,214 @@ func (a *App) StartProblemModScan() (ProblemModScanSession, error) {
 		Status:            problemScanStatusActive,
 		RootDir:           a.rootDir,
 		Round:             1,
-		OriginalEnabled:   cloneProblemScanItems(candidates),
-		CurrentCandidates: cloneProblemScanItems(candidates),
+		OriginalEnabled:   cloneProblemScanItems(original),
+		FixedMods:         fixed,
+		CurrentCandidates: problemScanItemsExcept(original, fixed),
 		StartedAt:         now,
 		UpdatedAt:         now,
 	}
-
-	if len(candidates) == 1 {
-		session.Active = false
-		session.Status = problemScanStatusFound
-		session.SuspiciousMod = &session.CurrentCandidates[0]
-		session.Message = "当前只有一个可疑 Mod"
-		return session, nil
+	if len(fixed) > 0 {
+		if err := a.verifyProblemScanRootCount(len(original)); err != nil {
+			return emptyProblemModScanSession(), err
+		}
+		session.Phase = problemScanPhaseFixedBaseline
+		session.CurrentDisabled = cloneProblemScanItems(session.CurrentCandidates)
+		session.CurrentEnabled = cloneProblemScanItems(fixed)
+	} else {
+		if len(original) == 1 {
+			session.Active = false
+			session.Status = problemScanStatusFound
+			session.SuspiciousMod = &session.CurrentCandidates[0]
+			session.Message = "当前只有一个可疑 Mod"
+			return session, nil
+		}
+		session.CurrentDisabled, session.CurrentEnabled = splitProblemScanCandidates(session.CurrentCandidates)
 	}
+	session.AppliedDisabled = problemScanItemsExcept(session.OriginalEnabled, session.CurrentEnabled)
 
-	if err := a.prepareProblemScanRound(&session); err != nil {
-		return emptyProblemModScanSession(), err
-	}
+	// 保存原始列表后再移动文件，确保应用意外退出后仍可恢复。
 	if err := a.saveProblemModScanSession(session); err != nil {
 		return emptyProblemModScanSession(), err
 	}
-
+	err = a.applyProblemScanRound(&session)
+	if err == nil {
+		err = a.saveProblemModScanSession(session)
+	}
+	if err != nil {
+		if restoreErr := a.restoreProblemScanOriginalState(&session); restoreErr != nil {
+			return session, errors.Join(err, fmt.Errorf("恢复原始启用状态失败: %w", restoreErr))
+		}
+		return emptyProblemModScanSession(), errors.Join(err, a.deleteProblemModScanSession())
+	}
 	return session, nil
+}
+
+func selectFixedProblemScanItems(items []ProblemModScanItem, names []string) ([]ProblemModScanItem, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	eligible := make(map[string]ProblemModScanItem, len(items))
+	for _, item := range items {
+		eligible[problemScanItemKey(item)] = item
+	}
+
+	fixed := make([]ProblemModScanItem, 0, len(names))
+	for _, name := range names {
+		key := strings.ToLower(name)
+		item, ok := eligible[key]
+		if !ok {
+			return nil, fmt.Errorf("固定 Mod 已不在当前启用列表中，请刷新后重新选择: %s", name)
+		}
+		fixed = append(fixed, item)
+	}
+
+	sortProblemScanItems(fixed)
+	return slices.CompactFunc(fixed, func(a, b ProblemModScanItem) bool {
+		return problemScanItemKey(a) == problemScanItemKey(b)
+	}), nil
 }
 
 func (a *App) SubmitProblemModScanResult(result string) (ProblemModScanSession, error) {
-	session, err := a.loadProblemModScanSession()
+	a.vpkScanMu.Lock()
+	defer a.vpkScanMu.Unlock()
+
+	previous, err := a.loadProblemModScanSession()
 	if err != nil {
 		return emptyProblemModScanSession(), fmt.Errorf("没有正在进行的问题 Mod 查找")
 	}
-	if !session.Active || session.Status != problemScanStatusActive {
-		return session, fmt.Errorf("问题 Mod 查找未处于进行中")
+	if !previous.Active {
+		return previous, fmt.Errorf("问题 Mod 查找未处于进行中")
+	}
+	if result != problemScanResultStillExists && result != problemScanResultGone {
+		return previous, fmt.Errorf("未知的查找结果: %s", result)
+	}
+	if err := a.ensureProblemScanRoot(&previous); err != nil {
+		return previous, err
+	}
+	if err := a.verifyProblemScanRoundApplied(&previous); err != nil {
+		return previous, fmt.Errorf("本轮 Mod 状态已变化，请退出查找模式恢复原有设置: %w", err)
 	}
 
-	var nextCandidates []ProblemModScanItem
-	switch result {
-	case "still_exists":
-		nextCandidates = cloneProblemScanItems(session.CurrentEnabled)
-	case "gone":
-		nextCandidates = cloneProblemScanItems(session.CurrentDisabled)
-	default:
-		return session, fmt.Errorf("未知的查找结果: %s", result)
+	next := previous
+	if next.Phase == "" {
+		if err := advanceLegacyProblemScan(&next, result); err != nil {
+			return previous, err
+		}
+	} else if err := advanceFixedProblemScan(&next, result == problemScanResultStillExists); err != nil {
+		return previous, err
 	}
-	sortProblemScanItems(nextCandidates)
+	next.UpdatedAt = time.Now().Format(time.RFC3339)
 
-	if len(nextCandidates) == 0 {
-		return session, fmt.Errorf("当前反馈无法继续缩小范围，请退出查找后重新开始")
+	if !next.Active {
+		if err := a.finishProblemScan(&next); err != nil {
+			return previous, a.recoverProblemScanRound(&previous, err)
+		}
+		return next, nil
 	}
 
-	session.CurrentCandidates = nextCandidates
+	next.AppliedDisabled = problemScanItemsExcept(next.OriginalEnabled, next.CurrentEnabled)
+	if err := a.applyProblemScanRound(&next); err != nil {
+		return previous, a.recoverProblemScanRound(&previous, err)
+	}
+	if err := a.saveProblemModScanSession(next); err != nil {
+		return previous, a.recoverProblemScanRound(&previous, err)
+	}
+	return next, nil
+}
+
+func advanceLegacyProblemScan(session *ProblemModScanSession, result string) error {
+	next := session.CurrentEnabled
+	if result == problemScanResultGone {
+		next = session.CurrentDisabled
+	}
+	if len(next) == 0 {
+		return fmt.Errorf("当前反馈无法继续缩小范围，请退出查找后重新开始")
+	}
+
+	session.CurrentCandidates = cloneProblemScanItems(next)
+	sortProblemScanItems(session.CurrentCandidates)
 	session.Round++
-	session.UpdatedAt = time.Now().Format(time.RFC3339)
-
-	if len(nextCandidates) == 1 {
+	if len(next) == 1 {
 		session.Active = false
 		session.Status = problemScanStatusFound
 		session.SuspiciousMod = &session.CurrentCandidates[0]
-		session.CurrentDisabled = nil
-		session.CurrentEnabled = nil
-		session.AppliedDisabled = nil
-		if err := a.restoreProblemScanOriginalState(&session); err != nil {
-			return session, err
-		}
-		if err := a.deleteProblemModScanSession(); err != nil {
-			return session, err
-		}
-		return session, nil
+	} else {
+		session.CurrentDisabled, session.CurrentEnabled = splitProblemScanCandidates(session.CurrentCandidates)
 	}
+	return nil
+}
 
-	if err := a.prepareProblemScanRound(&session); err != nil {
-		return session, err
+func advanceFixedProblemScan(session *ProblemModScanSession, stillExists bool) error {
+	switch session.Phase {
+	case problemScanPhaseFixedBaseline:
+		if stillExists {
+			session.Active = false
+			session.Status = problemScanStatusFixedProblem
+			session.Message = "只启用固定组时问题仍会复现。请先检查固定组，再重新开始查找。"
+		} else if len(session.CurrentCandidates) == 0 {
+			session.Active = false
+			session.Status = problemScanStatusInconclusive
+			session.Message = "固定组验证通过，当前没有其他候选 Mod 可供排查。"
+		} else {
+			prepareFixedProblemScanGroup(session)
+		}
+	case problemScanPhaseGroup:
+		if !stillExists {
+			if len(session.CurrentDisabled) == 0 {
+				session.Active = false
+				session.Status = problemScanStatusInconclusive
+				session.Message = "分组验证均未复现问题，可能是多个 Mod 组合冲突，或问题无法稳定复现。"
+				return nil
+			}
+			// 第一组未复现，先启用另一组实测，再决定是否缩小范围。
+			session.CurrentCandidates = cloneProblemScanItems(session.CurrentDisabled)
+			session.CurrentDisabled = nil
+			session.CurrentEnabled = append(cloneProblemScanItems(session.FixedMods), session.CurrentCandidates...)
+			session.Round++
+			return nil
+		}
+
+		session.CurrentCandidates = problemScanItemsExcept(session.CurrentCandidates, session.CurrentDisabled)
+		if len(session.CurrentCandidates) == 1 {
+			session.Phase = problemScanPhaseCandidateAlone
+			session.CurrentDisabled = nil
+			session.CurrentEnabled = cloneProblemScanItems(session.CurrentCandidates)
+			session.Round++
+		} else {
+			prepareFixedProblemScanGroup(session)
+		}
+	case problemScanPhaseCandidateAlone:
+		if len(session.CurrentCandidates) != 1 {
+			return fmt.Errorf("单独验证的候选 Mod 无效，请退出查找模式恢复原有设置")
+		}
+		session.Active = false
+		session.Status = problemScanStatusFound
+		session.SuspiciousMod = &session.CurrentCandidates[0]
+		if stillExists {
+			session.Finding = problemScanFindingIndividual
+			session.Message = "该 Mod 单独启用时也会复现问题。"
+		} else {
+			session.Finding = problemScanFindingFixedConflict
+			session.Message = "该 Mod 与固定组一起启用时会复现问题，单独启用时未复现。"
+		}
+	default:
+		return fmt.Errorf("查找阶段无效，请退出查找模式恢复原有设置")
 	}
-	if err := a.saveProblemModScanSession(session); err != nil {
-		return session, err
-	}
-	return session, nil
+	return nil
+}
+
+func prepareFixedProblemScanGroup(session *ProblemModScanSession) {
+	disabled, enabled := splitProblemScanCandidates(session.CurrentCandidates)
+	session.Phase = problemScanPhaseGroup
+	session.CurrentDisabled = disabled
+	session.CurrentEnabled = append(cloneProblemScanItems(session.FixedMods), enabled...)
+	session.Round++
 }
 
 func (a *App) RestoreProblemModScan() (ProblemModScanSession, error) {
+	a.vpkScanMu.Lock()
+	defer a.vpkScanMu.Unlock()
+
 	session, err := a.loadProblemModScanSession()
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -174,20 +338,33 @@ func (a *App) RestoreProblemModScan() (ProblemModScanSession, error) {
 		return emptyProblemModScanSession(), err
 	}
 
-	if err := a.restoreProblemScanOriginalState(&session); err != nil {
+	if err := a.finishProblemScan(&session); err != nil {
 		return session, err
 	}
-	if err := a.deleteProblemModScanSession(); err != nil {
-		return session, err
-	}
-
 	session.Active = false
 	session.Status = problemScanStatusRestored
+	return session, nil
+}
+
+func (a *App) finishProblemScan(session *ProblemModScanSession) error {
+	if err := a.restoreProblemScanOriginalState(session); err != nil {
+		return err
+	}
+	if err := a.deleteProblemModScanSession(); err != nil {
+		return err
+	}
 	session.CurrentDisabled = nil
 	session.CurrentEnabled = nil
 	session.AppliedDisabled = nil
 	session.UpdatedAt = time.Now().Format(time.RFC3339)
-	return session, nil
+	return nil
+}
+
+func (a *App) recoverProblemScanRound(previous *ProblemModScanSession, changeErr error) error {
+	if err := a.applyProblemScanRound(previous); err != nil {
+		return errors.Join(changeErr, fmt.Errorf("恢复上一轮失败，请退出查找模式恢复原有设置: %w", err))
+	}
+	return changeErr
 }
 
 func (a *App) LaunchL4D2ForProblemScan() error {
@@ -200,33 +377,26 @@ func (a *App) hasActiveProblemModScanSession() bool {
 	return err == nil && session.Active && session.Status == problemScanStatusActive
 }
 
-func (a *App) prepareProblemScanRound(session *ProblemModScanSession) error {
+func (a *App) applyProblemScanRound(session *ProblemModScanSession) error {
 	if err := a.ensureProblemScanRoot(session); err != nil {
 		return err
 	}
 
-	disabled, enabled := splitProblemScanCandidates(session.CurrentCandidates)
-	session.CurrentDisabled = disabled
-	session.CurrentEnabled = enabled
-	session.AppliedDisabled = problemScanItemsExcept(session.OriginalEnabled, session.CurrentEnabled)
-
-	if err := a.restoreProblemScanOriginalState(session); err != nil {
-		return err
-	}
 	for _, item := range session.AppliedDisabled {
 		if _, err := a.setProblemScanItemEnabled(item, false); err != nil {
 			return fmt.Errorf("禁用 %s 失败: %w", item.Name, err)
+		}
+	}
+	for _, item := range session.CurrentEnabled {
+		if _, err := a.setProblemScanItemEnabled(item, true); err != nil {
+			return fmt.Errorf("启用 %s 失败: %w", item.Name, err)
 		}
 	}
 
 	if err := a.refreshProblemScanSessionPaths(session); err != nil {
 		return err
 	}
-	if err := a.verifyProblemScanRoundApplied(session); err != nil {
-		return err
-	}
-	session.UpdatedAt = time.Now().Format(time.RFC3339)
-	return nil
+	return a.verifyProblemScanRoundApplied(session)
 }
 
 func (a *App) restoreProblemScanOriginalState(session *ProblemModScanSession) error {
@@ -314,6 +484,20 @@ func (a *App) verifyProblemScanRoundApplied(session *ProblemModScanSession) erro
 		if !currentlyEnabled {
 			return fmt.Errorf("本轮启用状态异常: %s", item.Name)
 		}
+	}
+	if len(session.FixedMods) > 0 {
+		return a.verifyProblemScanRootCount(len(session.CurrentEnabled))
+	}
+	return nil
+}
+
+func (a *App) verifyProblemScanRootCount(expected int) error {
+	var paths []string
+	if err := a.scanRootDirectory(a.rootDir, &paths); err != nil {
+		return err
+	}
+	if len(paths) != expected {
+		return fmt.Errorf("addons 根目录中的 Mod 列表已变化，请刷新后重试")
 	}
 	return nil
 }
@@ -407,6 +591,9 @@ func (a *App) refreshProblemScanSessionPaths(session *ProblemModScanSession) err
 		}
 		return nil
 	}
+	if err := updateList(session.FixedMods); err != nil {
+		return err
+	}
 	if err := updateList(session.OriginalEnabled); err != nil {
 		return err
 	}
@@ -432,6 +619,9 @@ func (a *App) refreshProblemScanSessionPaths(session *ProblemModScanSession) err
 }
 
 func (a *App) ensureProblemScanRoot(session *ProblemModScanSession) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
 	if session.RootDir == "" {
 		return fmt.Errorf("查找会话缺少 addons 目录")
 	}
@@ -460,7 +650,22 @@ func (a *App) loadProblemModScanSession() (ProblemModScanSession, error) {
 
 func (a *App) saveProblemModScanSession(session ProblemModScanSession) error {
 	a.ensureConfigPaths()
-	return writeJSONFile(a.configDir, a.problemScanPath, session)
+	dir := filepath.Dir(a.problemScanPath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(dir, ".problem-mod-scan-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	if err := writeJSONFile("", temp.Name(), session); err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), a.problemScanPath)
 }
 
 func (a *App) deleteProblemModScanSession() error {

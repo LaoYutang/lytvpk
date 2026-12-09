@@ -317,6 +317,8 @@ export function StartPanelMapUpload(arg1:string,arg2:Array<string>):Promise<Arra
 
 export function StartProblemModScan():Promise<app.ProblemModScanSession>;
 
+export function StartProblemModScanWithFixed(arg1:Array<string>):Promise<app.ProblemModScanSession>;
+
 export function SubmitProblemModScanResult(arg1:string):Promise<app.ProblemModScanSession>;
 
 export function TestMirrorsLatency(arg1:boolean):Promise<void>;
