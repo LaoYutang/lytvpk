@@ -2,6 +2,20 @@
 import { OpenFileLocation } from "../../../wailsjs/go/app/App.js";
 
 const archiveFormats = new Set(["ZIP", "7z", "RAR"]);
+const toastVariants = new Map([
+  ["success", { title: "成功", icon: '<path d="m5 12 4 4L19 6"/>' }],
+  [
+    "warning",
+    {
+      title: "告警",
+      icon:
+        '<path d="M10.3 4.5 2.5 18a1.4 1.4 0 0 0 1.2 2h16.6a1.4 1.4 0 0 0 1.2-2L13.7 4.5a2 2 0 0 0-3.4 0Z"/>' +
+        '<path d="M12 9v4m0 3h.01"/>',
+    },
+  ],
+  ["error", { title: "错误", icon: '<path d="M12 5v8m0 5h.01"/>' }],
+  ["info", { title: "信息", icon: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>' }],
+]);
 
 let errorQueue = [];
 let errorTimer = null;
@@ -26,21 +40,21 @@ export function processErrorQueue() {
 
   const firstError = errors[0];
   const type = firstError.type === "VPK解析" ? "解析错误" : firstError.type;
+  const isBatch = errors.length > 1;
   const message = document.createDocumentFragment();
-  const title = document.createElement("strong");
-  title.textContent = errors.length === 1 ? type : `${type} (共${errors.length}个文件)`;
-  message.append(title, document.createElement("br"));
-
-  if (errors.length === 1) {
-    if (firstError.file) {
-      appendErrorFileName(message, firstError.file);
-    }
-    appendErrorDetail(message, firstError);
-    showError(message, 5000);
-    return;
+  const title = document.createDocumentFragment();
+  const heading = document.createElement("span");
+  heading.textContent = type;
+  title.append(heading);
+  if (isBatch) {
+    const count = document.createElement("span");
+    count.className = "toast-error-count";
+    count.textContent = `共 ${errors.length} 个文件`;
+    title.append(count);
   }
 
   const rows = document.createElement("div");
+  rows.className = "toast-error-rows";
   const maxShow = 3;
   for (const [index, error] of errors.entries()) {
     // 压缩包告警的定位入口也需要显示在合并后的通知中。
@@ -49,17 +63,16 @@ export function processErrorQueue() {
     }
     const row = document.createElement("div");
     row.className = "toast-error-row";
-    appendErrorFileName(row, error.file);
-    const detail = document.createElement("span");
+    if (isBatch || error.file) {
+      appendErrorFileName(row, error.file);
+    }
+    const detail = document.createElement("div");
     detail.className = "toast-error-detail";
     appendErrorDetail(detail, error);
     row.append(detail);
     rows.append(row);
   }
 
-  if (rows.childElementCount > maxShow) {
-    rows.className = "toast-error-scroll";
-  }
   message.append(rows);
   const omitted = errors.length - rows.childElementCount;
   if (omitted > 0) {
@@ -68,12 +81,17 @@ export function processErrorQueue() {
     summary.textContent = `...以及其他 ${omitted} 个文件`;
     message.append(summary);
   }
-  showError(message, 8000);
+  createToast(message, "error", isBatch ? 8000 : 5000, title);
 }
 
 function appendErrorFileName(container, path) {
   const fileName = path ? path.split(/[\\/]/).pop() : "未知文件";
-  container.append(`文件名：${fileName}`, document.createElement("br"));
+  const file = document.createElement("div");
+  file.className = "toast-error-file";
+  const label = document.createElement("span");
+  label.textContent = "文件名：";
+  file.append(label, fileName);
+  container.append(file);
 }
 
 function isArchiveError({ type, file, archiveFormat }) {
@@ -109,19 +127,7 @@ export function showError(message, duration = 3000) {
 
 export function showNotification(message, type = "info") {
   console.log(`显示通知: ${message} (类型: ${type})`);
-
-  switch (type) {
-    case "success":
-      showSuccess(message);
-      break;
-    case "error":
-      showError(message);
-      break;
-    case "info":
-    default:
-      showInfo(message);
-      break;
-  }
+  createToast(message, type);
 }
 
 export function showSuccess(message) {
@@ -132,28 +138,30 @@ export function showInfo(message) {
   createToast(message, "info", 3000);
 }
 
-function createToast(message, type = "info", duration = 3000) {
+function createToast(message, type = "info", duration = 3000, title) {
   const container = getToastContainer();
   const toast = document.createElement("div");
   const hasDOMMessage = message instanceof DocumentFragment;
-  const normalizedType = ["success", "error", "info"].includes(type) ? type : "info";
-  const titleMap = {
-    success: "Success",
-    error: "Error",
-    info: "Notification",
-  };
+  const normalizedType = toastVariants.has(type) ? type : "info";
+  const variant = toastVariants.get(normalizedType);
 
   toast.className = `${normalizedType}-notification app-toast`;
   toast.innerHTML = `
-    <div class="toast-icon" aria-hidden="true">${getToastIcon(normalizedType)}</div>
+    <div class="toast-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">${variant.icon}</svg>
+    </div>
     <div class="toast-body">
-      <div class="toast-title">${titleMap[normalizedType]}</div>
+      <div class="toast-title">${variant.title}</div>
       <div class="toast-message">${hasDOMMessage ? "" : message}</div>
     </div>
-    <button class="toast-close" type="button" aria-label="Close">&times;</button>
+    <button class="toast-close" type="button" aria-label="关闭提示">&times;</button>
   `;
   if (hasDOMMessage) {
     toast.querySelector(".toast-message").append(message);
+  }
+  if (title) {
+    toast.classList.add("app-toast--detailed");
+    toast.querySelector(".toast-title").replaceChildren(title);
   }
 
   const removeToast = () => {
@@ -177,14 +185,4 @@ function getToastContainer() {
     document.body.appendChild(container);
   }
   return container;
-}
-
-function getToastIcon(type) {
-  if (type === "success") {
-    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
-  }
-  if (type === "error") {
-    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
-  }
-  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v-6"/><path d="M12 7h.01"/></svg>`;
 }
