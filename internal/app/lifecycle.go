@@ -38,6 +38,7 @@ func (a *App) startup(ctx context.Context) {
 	} else {
 		a.singletonMgr = singletonMgr
 	}
+	a.startMCPFromConfig()
 
 	// 注册 URL 协议（确保路径变化后始终正确）
 	go func() {

@@ -107,6 +107,8 @@ export function GetDownloadExitRisk():Promise<app.DownloadExitRisk>;
 
 export function GetDownloadTasks():Promise<Array<app.DownloadTask>>;
 
+export function GetMCPStatus():Promise<app.MCPStatus>;
+
 export function GetMapName(arg1:string):Promise<string>;
 
 export function GetMirrors():Promise<Array<string>>;
@@ -243,6 +245,10 @@ export function RetryDownloadTask(arg1:string):Promise<void>;
 
 export function RetryPanelMapUpload(arg1:string):Promise<void>;
 
+export function RevokeMCPToken():Promise<app.MCPStatus>;
+
+export function RotateMCPToken():Promise<string>;
+
 export function RotateMods():Promise<void>;
 
 export function SaveAppConfig(arg1:app.ConfigFile):Promise<void>;
@@ -278,6 +284,8 @@ export function SendPanelRconCommand(arg1:string,arg2:string):Promise<string>;
 export function SetAPILine(arg1:string):Promise<void>;
 
 export function SetAddonListOrder(arg1:Array<string>):Promise<void>;
+
+export function SetMCPSettings(arg1:app.MCPSettings):Promise<app.MCPStatus>;
 
 export function SetModRotation(arg1:app.RotationConfig):Promise<void>;
 
