@@ -23,12 +23,14 @@ const initialNetwork = {
   workshopDNS: { mode: "dnspod", customAddress: "" },
   workshopPreferredIP: true,
   workshopFixedIP: "",
+  workshopIPOperator: "",
 };
 const changedNetwork = {
   apiLine: "backup",
   workshopDNS: { mode: "custom", customAddress: "2001:db8::53" },
   workshopPreferredIP: false,
   workshopFixedIP: "192.0.2.8",
+  workshopIPOperator: "联通",
 };
 
 function networkFields(config) {
@@ -130,6 +132,7 @@ test("old configuration initialization still loads explicit network settings", a
     workshopPreferredIP: false,
     workshopFixedIP: "192.0.2.7",
     workshopDNS: { mode: "system", customAddress: "" },
+    workshopIPOperator: "",
   });
   assert.equal(config.migrationVersion, 1);
   assert.equal(config.theme, "dark");

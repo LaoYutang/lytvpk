@@ -13,6 +13,7 @@ let OpenSnapshotDirectory;
 let renderSettingsPage;
 let GetWorkshopIPSettings;
 let SetWorkshopIPSettings;
+let ReselectWorkshopIP;
 let GetWorkshopDNSConfig;
 let SetWorkshopDNSConfig;
 let GetAPILine;
@@ -45,6 +46,7 @@ let pendingSettingsRender = null;
 export function configureSettings(deps) {
   ({ GetAPILine, SetAPILine, GetAPILineStatus } = deps);
   ({ GetWorkshopDNSConfig, SetWorkshopDNSConfig } = deps);
+  ({ ReselectWorkshopIP } = deps);
   ({ appState, getConfig, saveConfig, renderFileList, renderTagFilters, refreshFilesKeepFilter, showNotification, showError, SelectDirectory, GetSnapshotDirectory, SetSnapshotDirectory, OpenSnapshotDirectory, renderSettingsPage, GetWorkshopIPSettings, SetWorkshopIPSettings, GetWorkshopIPOptions, GetWorkshopMetaEnabled, GetWorkshopUpdateCheckEnabled, GetWorkshopBrowserTarget, GetWorkshopTranslateProvider, GetWorkshopTranslateCustomBaseURL, GetWorkshopTranslateCustomModelId, HasWorkshopTranslateCustomAPIKey, IsSelectingIP, GetCurrentBestIP, GetCurrentBestIPOption, SetWorkshopMetaEnabled, SetWorkshopUpdateCheckEnabled, SetWorkshopBrowserTarget, SetWorkshopTranslateProvider, SetWorkshopTranslateCustomBaseURL, SetWorkshopTranslateCustomModelId, SetWorkshopTranslateCustomAPIKey, CheckModUpdates, EventsOn, switchAppPage } = deps);
 }
 
@@ -91,6 +93,7 @@ async function renderCurrentSettingsPage(isCurrentRender) {
       OpenSnapshotDirectory,
       GetWorkshopIPSettings,
       SetWorkshopIPSettings,
+      ReselectWorkshopIP,
       GetWorkshopDNSConfig,
       SetWorkshopDNSConfig,
       GetAPILine,

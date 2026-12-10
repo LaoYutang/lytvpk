@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	configMigrationVersion       = 6
+	configMigrationVersion       = 7
 	localStorageMigrationVersion = 2
 )
 
@@ -62,7 +62,10 @@ func (a *App) ensureConfigPaths() {
 
 func (a *App) loadConfig() {
 	defer func() {
-		network.GlobalIPSelector.SetAPILine(network.APILine(a.GetAPILine()))
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		network.GlobalIPSelector.SetAPILine(a.apiLineLocked())
+		network.GlobalIPSelector.ApplySettings(a.workshopPreferredIP, a.workshopFixedIP, a.workshopIPOperator)
 	}()
 	a.ensureConfigPaths()
 	if _, err := os.Stat(a.configPath); os.IsNotExist(err) {
@@ -102,8 +105,8 @@ func (a *App) loadConfig() {
 	}
 	if config.WorkshopFixedIP != nil {
 		a.workshopFixedIP = *config.WorkshopFixedIP
-		network.GlobalIPSelector.SetFixedIP(a.workshopFixedIP)
 	}
+	a.workshopIPOperator, _ = normalizeWorkshopIPOperator(config.WorkshopIPOperator)
 	if config.WorkshopMetaEnabled != nil {
 		a.workshopMetaEnabled = *config.WorkshopMetaEnabled
 	}
@@ -201,6 +204,7 @@ func (a *App) snapshotConfigLocked() ConfigFile {
 		ModRotationConfig:              a.modRotationConfig,
 		WorkshopPreferredIP:            &preferredIP,
 		WorkshopFixedIP:                &fixedIP,
+		WorkshopIPOperator:             a.workshopIPOperator,
 		WorkshopMetaEnabled:            &metaEnabled,
 		WorkshopUpdateCheckEnabled:     &updateCheckEnabled,
 		WorkshopBrowserTarget:          &browserTarget,
@@ -241,6 +245,7 @@ func (a *App) writeConfigFile(config ConfigFile) error {
 	preferredIP, fixedIP := a.workshopPreferredIP, a.workshopFixedIP
 	config.WorkshopPreferredIP = &preferredIP
 	config.WorkshopFixedIP = &fixedIP
+	config.WorkshopIPOperator = a.workshopIPOperator
 	if config.MigrationVersion < a.migrationVersion {
 		config.MigrationVersion = a.migrationVersion
 	}
@@ -424,6 +429,7 @@ func (a *App) MigrateLocalStorageConfig(payload LocalStorageMigrationPayload) er
 		}
 		if legacyConfig.WorkshopPreferredIP != nil {
 			a.workshopPreferredIP = *legacyConfig.WorkshopPreferredIP
+			network.GlobalIPSelector.ApplySettings(a.workshopPreferredIP, a.workshopFixedIP, a.workshopIPOperator)
 		}
 		if legacyConfig.ModRotationConfig != nil {
 			a.modRotationConfig = *legacyConfig.ModRotationConfig

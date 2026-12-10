@@ -7,9 +7,14 @@ let activeCard;
 let confirmedSettings;
 let savedRevision = 0;
 let queuedWrites = 0;
+let reselectionInFlight = false;
 let activeIPDropdown;
 const candidateRequests = new WeakMap();
-subscribeAPILineChange(() => activeIPDropdown?.invalidate());
+const networkOperators = ["电信", "移动", "联通"];
+subscribeAPILineChange(() => {
+  activeIPDropdown?.invalidate();
+  void activeCard?.refreshStatus();
+});
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -47,15 +52,17 @@ export function normalizeFixedIP(value) {
   }
 }
 
-function settingsPair(value) {
+function readSettings(value) {
   if (typeof value?.enabled !== "boolean" || typeof value?.fixedIP !== "string") throw new Error("invalid settings");
-  return { enabled: value.enabled, fixedIP: value.fixedIP.trim() };
+  const operator = networkOperators.includes(value.operator) ? value.operator : "";
+  return { enabled: value.enabled, fixedIP: value.fixedIP.trim(), operator };
 }
 
 export async function appendPreferredIPSettings(container, {
   isCurrentRender = () => true,
   GetWorkshopIPSettings,
   SetWorkshopIPSettings,
+  ReselectWorkshopIP,
   GetWorkshopIPOptions,
   GetAPILineStatus,
   IsSelectingIP,
@@ -82,7 +89,7 @@ export async function appendPreferredIPSettings(container, {
   const revisionAtRead = savedRevision;
   let saved;
   try {
-    const loaded = settingsPair(await GetWorkshopIPSettings());
+    const loaded = readSettings(await GetWorkshopIPSettings());
     saved = savedRevision !== revisionAtRead && confirmedSettings ? { ...confirmedSettings } : loaded;
   } catch {
     if (isCurrentPage()) {
@@ -99,7 +106,8 @@ export async function appendPreferredIPSettings(container, {
   let renderedMode = saved.fixedIP ? "fixed" : "auto";
   let options = [];
   let statusSequence = 0;
-  let stopSelection;
+  let selectionActive = false;
+  const stopSelectionEvents = [];
 
   const row = element("div", "setting-row");
   const info = element("div", "setting-row-info");
@@ -118,26 +126,76 @@ export async function appendPreferredIPSettings(container, {
   toggleLabel.append(enabled, element("span", "toggle-slider"));
   row.append(info, toggleLabel);
 
-  const modeSection = element("div", "setting-indent");
+  const modeSection = element("div", "settings-ip-mode-section");
   modeSection.id = "settings-ip-mode-section";
-  const modes = element("div", "setting-radio-group");
+  const modeTitle = element("div", "setting-row-label", "加速模式");
+  modeTitle.id = "settings-ip-mode-label";
+  const modes = element("div", "setting-radio-group settings-ip-mode-options");
+  modes.setAttribute("role", "group");
+  modes.setAttribute("aria-labelledby", modeTitle.id);
   const radios = [["auto", "自动优选最佳 IP（推荐）"], ["fixed", "手动指定 IP"]].map(([value, text]) => {
-    const label = element("label", "setting-radio-label");
     const radio = element("input");
     radio.type = "radio";
     radio.name = "settings-ip-mode";
     radio.value = value;
+    const label = element("label", "setting-radio-label");
     label.append(radio, element("span", "", text));
-    modes.append(label);
-    return radio;
+    return { label, radio };
   });
-  const tools = element("div", "settings-fixed-ip-tools");
+  const [autoMode, fixedMode] = radios;
+  const modeInputs = radios.map(({ radio }) => radio);
+  const autoTools = element("div", "setting-row settings-ip-child-row settings-auto-ip-tools");
+  autoTools.id = "settings-auto-ip-tools";
+  const operatorLabel = element("div", "setting-row-label", "网络运营商");
+  operatorLabel.id = "settings-ip-operator-label";
+  const operatorDescription = element("div", "setting-row-desc", "优先测速推荐节点");
+  operatorDescription.id = "settings-ip-operator-description";
+  const operatorInfo = element("div", "setting-row-info");
+  operatorInfo.append(operatorLabel, operatorDescription);
+  const operatorDropdown = element("div", "single-select-dropdown settings-ip-operator-dropdown");
+  const operator = element("button", "select-trigger");
+  operator.id = "settings-ip-operator";
+  operator.type = "button";
+  const operatorValue = element("span");
+  operatorValue.id = "settings-ip-operator-value";
+  operator.append(operatorValue);
+  const operatorMenu = element("div", "select-menu hidden");
+  operatorMenu.id = "settings-ip-operator-menu";
+  operatorMenu.setAttribute("role", "listbox");
+  operatorMenu.setAttribute("aria-labelledby", operatorLabel.id);
+  operator.setAttribute("aria-haspopup", "listbox");
+  operator.setAttribute("aria-disabled", "false");
+  operator.setAttribute("aria-expanded", "false");
+  operator.setAttribute("aria-controls", operatorMenu.id);
+  operator.setAttribute("aria-labelledby", `${operatorLabel.id} ${operatorValue.id}`);
+  operator.setAttribute("aria-describedby", operatorDescription.id);
+  const operatorOptions = ["", ...networkOperators].map((value) => {
+    const option = element("button", "select-option", value || "不指定");
+    option.type = "button";
+    option.dataset.value = value;
+    option.tabIndex = -1;
+    option.setAttribute("role", "option");
+    operatorMenu.append(option);
+    return option;
+  });
+  operatorDropdown.append(operator, operatorMenu);
+  const reselect = element("button", "btn btn-ghost btn-small", "立即重新优选");
+  reselect.type = "button";
+  reselect.id = "settings-ip-reselect";
+  const autoControls = element("div", "setting-row-control");
+  autoControls.append(operatorDropdown, reselect);
+  autoTools.append(operatorInfo, autoControls);
+  const tools = element("div", "setting-row settings-ip-child-row settings-fixed-ip-tools");
   tools.id = "settings-fixed-ip-tools";
+  const fixedDescription = element("div", "setting-row-desc", "选择候选或输入地址");
+  fixedDescription.id = "settings-fixed-ip-description";
+  const fixedInfo = element("div", "setting-row-info");
+  fixedInfo.append(element("div", "setting-row-label", "固定 IP"), fixedDescription);
   const dropdown = element("div", "single-select-dropdown settings-ip-option-dropdown");
-  const trigger = element("button", "select-trigger", "正在加载推荐固定 IP...");
+  const trigger = element("button", "select-trigger");
   trigger.type = "button";
   trigger.id = "settings-ip-option-trigger";
-  trigger.setAttribute("aria-label", "选择推荐固定 IP");
+  setIPOptionTriggerLabel(trigger, "加载中…", "正在加载推荐固定 IP");
   trigger.dataset.ipPoolState = "loading";
   trigger.disabled = true;
   const menu = element("div", "select-menu settings-ip-option-menu hidden");
@@ -150,16 +208,41 @@ export async function appendPreferredIPSettings(container, {
   input.placeholder = "例如: 23.59.72.59";
   input.autocomplete = "off";
   input.spellcheck = false;
-  input.setAttribute("aria-describedby", error.id);
-  tools.append(dropdown, input);
-  modeSection.append(element("div", "setting-row-label", "加速模式"), modes, tools);
+  input.setAttribute("aria-describedby", `${fixedDescription.id} ${error.id}`);
+  const fixedControls = element("div", "setting-row-control");
+  fixedControls.append(dropdown, input);
+  tools.append(fixedInfo, fixedControls);
+  modes.append(autoMode.label, autoTools, fixedMode.label, tools);
+  modeSection.append(modeTitle, modes);
   form.append(row, modeSection, error);
 
-  const isFixed = () => radios.find((radio) => radio.checked)?.value === "fixed";
+  const isFixed = () => fixedMode.radio.checked;
+  const setOperatorMenuOpen = (open) => {
+    operatorMenu.classList.toggle("hidden", !open);
+    operator.setAttribute("aria-expanded", String(open));
+    if (open) operatorOptions.find((option) => option.dataset.value === operator.value)?.focus();
+  };
+  const displayOperator = (value) => {
+    operator.value = value;
+    operatorValue.textContent = value || "不指定";
+    for (const option of operatorOptions) {
+      const selected = option.dataset.value === value;
+      option.classList.toggle("active", selected);
+      option.setAttribute("aria-selected", String(selected));
+    }
+  };
+  const updateReselectButton = () => {
+    const busy = selectionActive || reselectionInFlight;
+    reselect.disabled = busy || saving || !saved.enabled || !!saved.fixedIP || !enabled.checked || isFixed();
+    reselect.textContent = busy ? "正在优选…" : "立即重新优选";
+  };
   const updateDraftView = () => {
     renderedMode = isFixed() ? "fixed" : "auto";
     modeSection.style.display = enabled.checked ? "" : "none";
     tools.style.display = isFixed() ? "" : "none";
+    autoTools.hidden = !enabled.checked || isFixed();
+    if (autoTools.hidden) setOperatorMenuOpen(false);
+    updateReselectButton();
     if (!["loading", "error", "idle"].includes(trigger.dataset.ipPoolState)) {
       updateIPOptionTrigger(trigger, options, input.value.trim());
     }
@@ -172,18 +255,25 @@ export async function appendPreferredIPSettings(container, {
   };
   const restoreSaved = () => {
     enabled.checked = saved.enabled;
-    radios.forEach((radio) => { radio.checked = radio.value === (saved.fixedIP ? "fixed" : "auto"); });
+    modeInputs.forEach((radio) => { radio.checked = radio.value === (saved.fixedIP ? "fixed" : "auto"); });
     input.value = saved.fixedIP;
+    displayOperator(saved.operator);
     dirty = false;
     menu.classList.add("hidden");
     updateDraftView();
   };
   const setSaving = (value) => {
     saving = value;
-    [...radios, enabled, input, ...menu.querySelectorAll(".settings-ip-option")].forEach((node) => { node.disabled = value; });
+    [...modeInputs, enabled, input, ...menu.querySelectorAll(".settings-ip-option")].forEach((node) => { node.disabled = value; });
+    operator.setAttribute("aria-disabled", String(value));
+    operator.classList.toggle("is-disabled", value);
     updateTriggerAvailability(trigger, () => saving);
+    updateReselectButton();
     form.setAttribute("aria-busy", String(value));
-    if (value) menu.classList.add("hidden");
+    if (value) {
+      setOperatorMenuOpen(false);
+      menu.classList.add("hidden");
+    }
   };
   const markDirty = () => {
     if (saving || !isCurrentPage()) return false;
@@ -197,17 +287,23 @@ export async function appendPreferredIPSettings(container, {
     const current = () => isCurrentPage() && request === statusSequence;
     if (!current()) return;
     if (!saved.enabled) {
+      selectionActive = false;
+      updateReselectButton();
       status.textContent = "优选 IP 加速未开启";
       return;
     }
     if (saved.fixedIP) {
+      selectionActive = false;
+      updateReselectButton();
       status.textContent = `当前固定 IP: ${formatIPOptionLabel(findIPOption(options, saved.fixedIP) || { ip: saved.fixedIP, category: "自定义" })}`;
       return;
     }
     try {
       const selecting = await IsSelectingIP();
       if (!current()) return;
-      if (selecting) {
+      selectionActive = selecting;
+      updateReselectButton();
+      if (selecting || reselectionInFlight) {
         status.textContent = "正在优选最佳线路...";
         return;
       }
@@ -216,18 +312,30 @@ export async function appendPreferredIPSettings(container, {
       if (!current()) return;
       status.textContent = ip ? `当前优选 IP: ${formatIPOptionLabel(best || findIPOption(options, ip) || { ip })}` : "尚未获取到优选 IP";
     } catch {
-      if (current()) status.textContent = "读取当前 IP 状态失败，请重新打开设置。";
+      if (current()) {
+        selectionActive = false;
+        updateReselectButton();
+        status.textContent = "读取当前 IP 状态失败，请重新打开设置。";
+      }
     }
   };
   const closeMenu = (event) => {
     if (!dropdown.contains(event.target)) menu.classList.add("hidden");
+    if (!operatorDropdown.contains(event.target)) setOperatorMenuOpen(false);
+  };
+  const refreshCandidateMenuLayout = () => {
+    if (isCurrentPage() && !menu.classList.contains("hidden")) positionIPOptionMenu(menu);
   };
   const leavePage = (event) => { if (event.detail?.page !== "settings") controller.dispose(); };
   const controller = {
     dispose() {
       disposed = true;
       statusSequence++;
-      try { stopSelection?.(); } catch { /* An old event source must not retain this card. */ }
+      for (const stop of stopSelectionEvents) {
+        try { stop?.(); } catch { /* An old event source must not retain this card. */ }
+      }
+      panel.removeEventListener("scroll", refreshCandidateMenuLayout);
+      window.removeEventListener("resize", refreshCandidateMenuLayout);
       document.removeEventListener("click", closeMenu);
       document.removeEventListener("app:page-change", leavePage);
       if (activeCard === controller) activeCard = null;
@@ -238,21 +346,22 @@ export async function appendPreferredIPSettings(container, {
       if (!dirty && !saving) restoreSaved();
       void refreshStatus();
     },
+    refreshStatus,
   };
   activeCard = controller;
-  const samePair = (left, right) => left.enabled === right.enabled && left.fixedIP === right.fixedIP;
-  const applyChange = async (source, override) => {
+  const sameSettings = (left, right) => left.enabled === right.enabled && left.fixedIP === right.fixedIP && left.operator === right.operator;
+  const applyChange = async (source, disable = false) => {
     if (saving || !isCurrentPage()) return;
     clearError();
-    const fixedIP = override ? override.fixedIP : isFixed() ? normalizeFixedIP(input.value) : "";
+    const fixedIP = disable ? saved.fixedIP : isFixed() ? normalizeFixedIP(input.value) : "";
     if (fixedIP === null) {
       error.textContent = "请输入单个有效的 IPv4 或 IPv6 地址后，手动指定模式才会生效。";
       error.hidden = false;
       input.setAttribute("aria-invalid", "true");
       return;
     }
-    const next = override || { enabled: enabled.checked, fixedIP };
-    if (samePair(next, saved) && queuedWrites === 0) {
+    const next = { enabled: enabled.checked, fixedIP, operator: operator.value };
+    if (sameSettings(next, saved) && queuedWrites === 0) {
       restoreSaved();
       return;
     }
@@ -260,13 +369,18 @@ export async function appendPreferredIPSettings(container, {
     queuedWrites++;
     try {
       const operation = pendingSave.then(async () => {
-        const applied = override
-          ? { enabled: false, fixedIP: confirmedSettings?.fixedIP ?? saved.fixedIP }
-          : next;
+        const latest = confirmedSettings ?? saved;
+        let applied = { ...next, operator: latest.operator };
+        if (disable) applied = { ...latest, enabled: false };
+        else if (source === "operator") applied = { ...latest, operator: next.operator };
         await SetWorkshopIPSettings(applied);
         confirmedSettings = { ...applied };
         savedRevision++;
-        updateConfigCache({ workshopPreferredIP: applied.enabled, workshopFixedIP: applied.fixedIP });
+        updateConfigCache({
+          workshopPreferredIP: applied.enabled,
+          workshopFixedIP: applied.fixedIP,
+          workshopIPOperator: applied.operator,
+        });
         activeCard?.acceptSaved(applied);
         return applied;
       });
@@ -275,10 +389,10 @@ export async function appendPreferredIPSettings(container, {
       if (isCurrentPage()) restoreSaved();
     } catch {
       if (isCurrentPage()) {
-        if (source === "discrete") restoreSaved();
-        error.textContent = source === "discrete"
-          ? "更新 IP 设置失败，已恢复原设置，请重试。"
-          : "更新 IP 设置失败，请按 Enter 或离开输入框重试。";
+        if (source !== "manual") restoreSaved();
+        error.textContent = source === "manual"
+          ? "更新 IP 设置失败，请按 Enter 或离开输入框重试。"
+          : "更新 IP 设置失败，已恢复原设置，请重试。";
         error.hidden = false;
       }
     } finally {
@@ -290,10 +404,73 @@ export async function appendPreferredIPSettings(container, {
     if (!markDirty()) return;
     // Turning acceleration off discards unconfirmed text without changing the
     // last effective fixed address or publishing an incomplete manual mode.
-    const next = enabled.checked ? undefined : { enabled: false, fixedIP: saved.fixedIP };
-    await applyChange("discrete", next);
+    await applyChange("discrete", !enabled.checked);
   });
-  radios.forEach((radio) => {
+  operator.addEventListener("click", () => {
+    if (saving || autoTools.hidden || !isCurrentPage()) return;
+    setOperatorMenuOpen(operatorMenu.classList.contains("hidden"));
+  });
+  operator.addEventListener("keydown", (event) => {
+    if (saving || autoTools.hidden || !isCurrentPage() || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    setOperatorMenuOpen(true);
+  });
+  operatorMenu.addEventListener("keydown", (event) => {
+    const index = operatorOptions.indexOf(event.target);
+    if (index < 0) return;
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") event.preventDefault();
+      operator.focus();
+      setOperatorMenuOpen(false);
+      return;
+    }
+    let target;
+    switch (event.key) {
+      case "ArrowDown": target = operatorOptions[(index + 1) % operatorOptions.length]; break;
+      case "ArrowUp": target = operatorOptions[(index + operatorOptions.length - 1) % operatorOptions.length]; break;
+      case "Home": target = operatorOptions[0]; break;
+      case "End": target = operatorOptions.at(-1); break;
+      default: return;
+    }
+    event.preventDefault();
+    target.focus();
+  });
+  operatorDropdown.addEventListener("focusout", (event) => {
+    if (!operatorDropdown.contains(event.relatedTarget)) setOperatorMenuOpen(false);
+  });
+  operatorOptions.forEach((option) => {
+    option.addEventListener("click", async () => {
+      if (operatorMenu.classList.contains("hidden") || !markDirty()) return;
+      displayOperator(option.dataset.value);
+      operator.focus();
+      setOperatorMenuOpen(false);
+      await applyChange("operator");
+    });
+  });
+  reselect.addEventListener("click", async () => {
+    if (reselect.disabled || reselectionInFlight || !isCurrentPage()) return;
+    const revision = savedRevision;
+    const line = getAPILineSnapshot();
+    const isCurrentSelection = () => isCurrentPage() && savedRevision === revision && isCurrentAPILine(line) && !dirty;
+    clearError();
+    reselectionInFlight = true;
+    updateReselectButton();
+    ++statusSequence;
+    status.textContent = "正在优选最佳线路...";
+    try {
+      await ReselectWorkshopIP();
+      if (isCurrentSelection()) showNotification("已完成重新优选", "success");
+    } catch {
+      if (isCurrentSelection()) {
+        error.textContent = "重新优选失败，请重试。";
+        error.hidden = false;
+      }
+    } finally {
+      reselectionInFlight = false;
+      void activeCard?.refreshStatus();
+    }
+  });
+  modeInputs.forEach((radio) => {
     radio.addEventListener("change", async () => {
       if (radio.checked && markDirty()) await applyChange("discrete");
     });
@@ -302,13 +479,14 @@ export async function appendPreferredIPSettings(container, {
     radio.addEventListener("click", async () => {
       if (!radio.checked || saving || !isCurrentPage()) return;
       const fixedIP = isFixed() ? normalizeFixedIP(input.value) : "";
+      const draft = { enabled: enabled.checked, fixedIP, operator: operator.value };
       if (radio.value === "fixed" && renderedMode === "fixed" &&
-          (fixedIP === null || !samePair({ enabled: enabled.checked, fixedIP }, saved))) {
+          (fixedIP === null || !sameSettings(draft, saved))) {
         if (markDirty()) await applyChange("manual");
         return;
       }
       if (queuedWrites === 0) return;
-      if (fixedIP === null || !samePair({ enabled: enabled.checked, fixedIP }, saved)) return;
+      if (fixedIP === null || !sameSettings(draft, saved)) return;
       if (markDirty()) await applyChange("discrete");
     });
   });
@@ -316,17 +494,21 @@ export async function appendPreferredIPSettings(container, {
   input.addEventListener("change", markDirty);
   input.addEventListener("blur", async (event) => {
     const target = event.relatedTarget;
-    if (target === enabled || radios.includes(target) || target === trigger || target?.closest?.(".settings-ip-option")) return;
+    if (target === enabled || modeInputs.includes(target) || target === trigger || target?.closest?.(".settings-ip-option")) return;
     await applyChange("manual");
   });
   form.addEventListener("focusout", async (event) => {
     if (!dirty || (event.relatedTarget && form.contains(event.relatedTarget))) return;
     await applyChange("manual");
   });
+  panel.addEventListener("scroll", refreshCandidateMenuLayout);
+  window.addEventListener("resize", refreshCandidateMenuLayout);
   document.addEventListener("click", closeMenu);
   document.addEventListener("app:page-change", leavePage);
   if (typeof EventsOn === "function") {
-    try { stopSelection = EventsOn("ip_selection_end", refreshStatus); } catch { /* Current state remains readable without push events. */ }
+    for (const event of ["ip_selection_start", "ip_selection_end"]) {
+      try { stopSelectionEvents.push(EventsOn(event, refreshStatus)); } catch { /* Current state remains readable without push events. */ }
+    }
   }
   restoreSaved();
   void refreshStatus();
@@ -340,7 +522,7 @@ export async function appendPreferredIPSettings(container, {
       setOptions(next) { options = next; },
       onSelect: async () => {
         if (!markDirty()) return;
-        radios.forEach((radio) => { radio.checked = radio.value === "fixed"; });
+        modeInputs.forEach((radio) => { radio.checked = radio.value === "fixed"; });
         updateDraftView();
         await applyChange("discrete");
       },
@@ -360,6 +542,36 @@ function updateTriggerAvailability(trigger, isLocked) {
   const unavailable = isLocked() || trigger.dataset.ipPoolState === "loading" || trigger.dataset.ipPoolState === "empty";
   trigger.disabled = unavailable;
   trigger.classList.toggle("is-disabled", unavailable);
+}
+
+function positionIPOptionMenu(menu) {
+  const row = menu.closest("#settings-fixed-ip-tools");
+  const panel = menu.closest("#settings-panel-network");
+  if (!row || !panel) return;
+
+  const rowBounds = row.getBoundingClientRect();
+  const panelBounds = panel.getBoundingClientRect();
+  if (!rowBounds.height || !panelBounds.height) return;
+  const visibleTop = Math.max(0, panelBounds.top);
+  const visibleBottom = Math.min(window.innerHeight, panelBounds.bottom);
+  if (rowBounds.bottom <= visibleTop || rowBounds.top >= visibleBottom) {
+    menu.classList.add("hidden");
+    return;
+  }
+
+  menu.style.maxHeight = "";
+  const menuHeight = menu.getBoundingClientRect().height;
+  const above = Math.max(0, Math.floor(rowBounds.top - visibleTop));
+  const below = Math.max(0, Math.floor(visibleBottom - rowBounds.bottom));
+  const opensUp = below < menuHeight && above > below;
+  const available = opensUp ? above : below;
+  menu.classList.toggle("settings-ip-option-menu-up", opensUp);
+  if (available < menuHeight) menu.style.maxHeight = `${available}px`;
+}
+
+function showIPOptionMenu(menu) {
+  menu.classList.remove("hidden");
+  positionIPOptionMenu(menu);
 }
 
 function renderIPOptionDropdown({ options, trigger, menu, fixedInput, getFixedIP, onSelect, isLocked, isCurrentPage }) {
@@ -388,9 +600,12 @@ function renderIPOptionDropdown({ options, trigger, menu, fixedInput, getFixedIP
   });
   trigger.dataset.ipPoolState = options.length ? "loaded" : "empty";
   updateTriggerAvailability(trigger, isLocked);
+  if (!menu.classList.contains("hidden")) positionIPOptionMenu(menu);
   trigger.onclick = (event) => {
     event.stopPropagation();
-    if (!isLocked() && isCurrentPage()) menu.classList.toggle("hidden");
+    if (isLocked() || !isCurrentPage()) return;
+    if (menu.classList.contains("hidden")) showIPOptionMenu(menu);
+    else menu.classList.add("hidden");
   };
 }
 
@@ -421,18 +636,18 @@ export async function loadIPOptionsForDropdown({
       menu.textContent = "";
       menu.classList.add("hidden");
       trigger.dataset.ipPoolState = "idle";
-      trigger.textContent = "点击加载候选列表";
+      setIPOptionTriggerLabel(trigger, "加载候选", "点击加载候选列表");
       updateTriggerAvailability(trigger, isLocked);
       trigger.onclick = async (event) => {
         event.stopPropagation();
         if (!isCurrentPage() || trigger.disabled || isLocked()) return;
-        menu.classList.remove("hidden");
+        showIPOptionMenu(menu);
         await reload();
       };
     },
   };
   trigger.dataset.ipPoolState = "loading";
-  trigger.textContent = "正在加载推荐固定 IP...";
+  setIPOptionTriggerLabel(trigger, "加载中…", "正在加载推荐固定 IP");
   updateTriggerAvailability(trigger, isLocked);
   menu.textContent = "";
   let nextOptions;
@@ -441,7 +656,7 @@ export async function loadIPOptionsForDropdown({
   } catch {
     if (!isCurrentRequest()) return;
     trigger.dataset.ipPoolState = "error";
-    trigger.textContent = "候选 IP 加载失败，点击重试或手动填写 IP";
+    setIPOptionTriggerLabel(trigger, "点击重试", "候选 IP 加载失败，点击重试或手动填写 IP");
     updateTriggerAvailability(trigger, isLocked);
     trigger.onclick = async (event) => {
       event.stopPropagation();
@@ -485,11 +700,16 @@ function formatIPOptionLabel(option) {
   const ip = getIPOptionIP(option);
   return option?.category ? `${option.category} / ${ip}` : ip;
 }
+function setIPOptionTriggerLabel(trigger, label, detail) {
+  trigger.textContent = label;
+  trigger.title = detail;
+  trigger.setAttribute("aria-label", detail);
+}
 function updateIPOptionTrigger(trigger, options, ip) {
-  const option = findIPOption(options, ip);
-  if (option) trigger.textContent = formatIPOptionLabel(option);
-  else if (ip) trigger.textContent = formatIPOptionLabel({ ip, category: "自定义" });
-  else trigger.textContent = options.length ? "选择优选 IP，也可自建服务器并填写 IP" : "暂无候选 IP，可自建服务器并填写 IP";
+  const label = options.length ? "推荐固定 IP" : "暂无候选";
+  const detail = options.length ? "选择推荐固定 IP" : "暂无候选 IP，可手动填写地址";
+  const selection = ip ? formatIPOptionLabel(findIPOption(options, ip) || { ip, category: "自定义" }) : "";
+  setIPOptionTriggerLabel(trigger, label, selection ? `${detail}（${selection}）` : detail);
 }
 function syncIPOptionMenuActive(menu, ip) {
   menu.querySelectorAll(".settings-ip-option").forEach((button) => { button.classList.toggle("active", button.dataset.value === ip); });

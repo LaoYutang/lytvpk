@@ -325,63 +325,219 @@ html.dark-mode .setting-indent {
   width: 100%;
 }
 
+.settings-ip-mode-section {
+  --ip-child-control-height: 32px;
+  --ip-child-dropdown-width: 108px;
+  --ip-child-address-width: 120px;
+  margin-top: var(--spacing-4);
+}
+
+.settings-ip-mode-section > .setting-row-label {
+  margin-bottom: var(--spacing-2);
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+:is(.settings-ip-mode-options, #settings-api-line-form .setting-radio-group) {
+  --mode-radio-size: 16px;
+  --mode-option-padding: var(--spacing-3);
+  --mode-option-gap: var(--spacing-2);
+  --mode-option-border-width: 1px;
+  gap: var(--spacing-2);
+}
+
+#settings-api-line-form .setting-radio-group {
+  padding: var(--spacing-3);
+  border-radius: var(--radius-lg);
+}
+
+:is(.settings-ip-mode-options, #settings-api-line-form .setting-radio-group) > .setting-radio-label {
+  gap: var(--mode-option-gap);
+  min-height: 38px;
+  padding-block: var(--spacing-1);
+  padding-inline: var(--mode-option-padding);
+  border: var(--mode-option-border-width) solid var(--border-light);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+:is(.settings-ip-mode-options, #settings-api-line-form .setting-radio-group)
+  > .setting-radio-label:is(:hover, :has(> input:checked)) {
+  border-color: var(--border-light);
+  background: var(--primary-50);
+}
+
+:is(.settings-ip-mode-options, #settings-api-line-form .setting-radio-group) > .setting-radio-label input[type="radio"] {
+  flex: 0 0 var(--mode-radio-size);
+  inline-size: var(--mode-radio-size);
+  margin: 0;
+}
+
+:is(.settings-ip-mode-options, #settings-api-line-form .setting-radio-group)
+  > .setting-radio-label input[type="radio"]:checked + span {
+  color: inherit;
+  font-weight: inherit;
+}
+
+.settings-ip-child-row {
+  margin-inline-start: calc(
+    var(--mode-option-border-width) + var(--mode-option-padding) + var(--mode-radio-size) + var(--mode-option-gap)
+  );
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2) var(--spacing-4);
+  padding-block: var(--spacing-1);
+}
+
+.settings-ip-child-row[hidden] {
+  display: none;
+}
+
 .settings-fixed-ip-tools {
+  position: relative;
+}
+
+.settings-ip-child-row > .setting-row-info {
+  flex-basis: 11rem;
+}
+
+.settings-ip-child-row .setting-row-label {
+  margin-bottom: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.settings-ip-child-row .setting-row-desc {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.settings-ip-child-row > .setting-row-control {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding-top: 0;
 }
 
-.setting-indent .settings-fixed-ip-tools .form-input {
-  margin-top: 0;
+.settings-ip-child-row .single-select-dropdown {
+  flex: 0 1 var(--ip-child-dropdown-width);
+  width: var(--ip-child-dropdown-width);
+  max-width: 100%;
+  height: var(--ip-child-control-height);
 }
 
-.settings-ip-option-dropdown {
-  width: 100%;
-  flex: none;
+.settings-ip-child-row .select-trigger,
+.settings-ip-child-row .form-input {
+  height: var(--ip-child-control-height);
+  min-height: var(--ip-child-control-height);
+  max-height: var(--ip-child-control-height);
+  font-family: inherit;
+  font-size: 13px;
 }
 
-.settings-ip-option-menu {
+.settings-ip-child-row .select-trigger {
+  padding-inline: 10px 23px;
+}
+
+.settings-ip-child-row .form-input {
+  flex: 0 1 var(--ip-child-address-width);
+  width: var(--ip-child-address-width);
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 10px;
+  border-radius: var(--radius-lg);
+}
+
+.settings-ip-child-row .form-input:not(:focus) {
+  border-color: var(--border-light);
+  background: var(--bg-card);
+}
+
+.settings-ip-mode-section .settings-ip-child-row .btn-ghost {
+  min-height: var(--ip-child-control-height);
+  padding: 0 var(--spacing-2);
+  border-color: var(--border-light);
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+html.dark-mode .settings-ip-mode-section .settings-ip-child-row .btn-ghost,
+.settings-ip-mode-section .settings-ip-child-row .btn-ghost:hover {
+  border-color: var(--border-strong);
+}
+
+.settings-ip-operator-dropdown .select-trigger:focus-visible,
+.settings-ip-option-dropdown .select-trigger:focus-visible,
+.settings-ip-operator-dropdown .select-option:focus-visible,
+.settings-ip-option-dropdown .select-option:focus-visible {
+  outline: 2px solid var(--primary) !important;
+  outline-offset: -2px;
+}
+
+.settings-fixed-ip-tools .settings-ip-option-dropdown {
+  position: static;
+}
+
+.settings-ip-option-dropdown .settings-ip-option-menu {
+  inset-block-start: 100%;
+  inset-inline: auto 0;
+  width: min(22rem, 100%);
+  min-width: 0;
   max-height: 15rem;
+}
+
+.settings-ip-option-dropdown .settings-ip-option-menu-up {
+  inset-block-start: auto;
+  inset-block-end: 100%;
 }
 
 .settings-ip-option {
   min-height: 2.25rem;
   padding: 5px 8px;
+  text-overflow: clip;
+  white-space: normal;
 }
 
 .settings-ip-option-main {
   display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--spacing-1) var(--spacing-2);
   min-width: 0;
-  overflow: hidden;
 }
 
 .settings-ip-option-category {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 8rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   padding: 3px 7px;
   border-radius: var(--radius-full);
   background: rgba(79, 70, 229, 0.08);
   color: var(--primary);
   font-size: 0.72rem;
   font-weight: 700;
-  line-height: 1;
+  line-height: 1.3;
 }
 
 .settings-ip-option-address {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
+}
+
+.settings-ip-option-category,
+.settings-ip-option-address {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 html.dark-mode .settings-ip-option-category {

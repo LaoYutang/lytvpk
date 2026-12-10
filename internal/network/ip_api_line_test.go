@@ -302,6 +302,7 @@ func TestSteamCDNIPOptionsContextReportsCachedFailureAndCancellation(t *testing.
 func TestIPSelectorExplicitInvalidationRetriesOnlyFailedLineOnce(t *testing.T) {
 	selector := &IPSelector{}
 	selector.SetAPILine(APILineBackup)
+	selector.SetFixedIP("203.0.113.10")
 	calls := 0
 	fetchFailure := func(_ context.Context, line APILine) ([]IPOption, error) {
 		calls++
@@ -314,9 +315,9 @@ func TestIPSelectorExplicitInvalidationRetriesOnlyFailedLineOnce(t *testing.T) {
 	selector.cachedBestIP = "203.0.113.9"
 	selector.cachedSpeed = 8.5
 	selector.lastCheck = time.Now().Add(-time.Minute)
-	selector.isSelecting = true
+	selection := selector.beginSelectionLocked(context.Background())
 	selector.mu.Unlock()
-	selector.SetFixedIP("203.0.113.10")
+	defer selection.cancel()
 	for i := 0; i < 2; i++ {
 		options, err := selector.getIPOptionsContext(context.Background(), fetchFailure)
 		if err == nil || !reflect.DeepEqual(options, defaultIPOptions()) {
@@ -333,7 +334,7 @@ func TestIPSelectorExplicitInvalidationRetriesOnlyFailedLineOnce(t *testing.T) {
 	if calls != 1 || selector.GetAPILine() != APILineBackup || selector.ipOptionsGeneration != generation+1 || selector.ipOptionsLoaded || selector.GetIPOptionsError() != nil {
 		t.Fatal("explicit invalidation changed lines, fetched immediately, or failed to clear one cache generation")
 	}
-	if selector.GetFixedIP() != "203.0.113.10" || selector.cachedBestIP != "203.0.113.9" || selector.cachedBestCategory != category || selector.GetCachedSpeed() != 8.5 || !selector.lastCheck.Equal(checked) || !selector.isSelecting {
+	if selector.GetFixedIP() != "203.0.113.10" || selector.cachedBestIP != "203.0.113.9" || selector.cachedBestCategory != category || selector.GetCachedSpeed() != 8.5 || !selector.lastCheck.Equal(checked) || selector.selection != selection || selection.ctx.Err() != nil {
 		t.Fatal("explicit metadata retry altered the selected/fixed IP or active selection")
 	}
 	fresh := []IPOption{{IP: "203.0.113.11", Category: "recovered"}}

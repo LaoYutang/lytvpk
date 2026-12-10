@@ -19,6 +19,7 @@ import (
 type workshopIPSettingsFixtureSelector struct {
 	mu       sync.Mutex
 	fixedIP  string
+	operator string
 	bestIP   string
 	speed    float64
 	setCalls []string
@@ -28,12 +29,18 @@ type workshopIPSettingsFixtureSelector struct {
 	release  chan struct{}
 }
 
-func (s *workshopIPSettingsFixtureSelector) SetFixedIP(ip string) {
+func (s *workshopIPSettingsFixtureSelector) ApplySettings(_ bool, ip, operator string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.fixedIP = ip
-	s.setCalls = append(s.setCalls, ip)
-	if ip == "" {
+	if s.fixedIP != ip {
+		s.fixedIP = ip
+		s.setCalls = append(s.setCalls, ip)
+		if ip == "" {
+			s.bestIP, s.speed = "", 0
+		}
+	}
+	if s.operator != operator {
+		s.operator = operator
 		s.bestIP, s.speed = "", 0
 	}
 }
@@ -111,12 +118,12 @@ func TestWorkshopIPSettingsPersistPairAndPreserveOtherPreferences(t *testing.T) 
 	app.defaultDirectory = "saved-directory"
 	app.apiLine = network.APILineBackup
 	app.workshopDNSConfig = WorkshopDNSConfig{Mode: "system"}
-	want := WorkshopIPSettings{Enabled: true, FixedIP: "2001:db8::1"}
-	if err := app.SetWorkshopIPSettings(WorkshopIPSettings{Enabled: true, FixedIP: " 2001:0db8:0:0:0:0:0:1 "}); err != nil {
+	want := WorkshopIPSettings{Enabled: true, FixedIP: "2001:db8::1", Operator: "移动"}
+	if err := app.SetWorkshopIPSettings(WorkshopIPSettings{Enabled: true, FixedIP: " 2001:0db8:0:0:0:0:0:1 ", Operator: " 移动 "}); err != nil {
 		t.Fatal(err)
 	}
 	stored := readWorkshopIPSettingsFixture(t, app.configPath)
-	if app.GetWorkshopIPSettings() != want || stored.WorkshopPreferredIP == nil || !*stored.WorkshopPreferredIP || stored.WorkshopFixedIP == nil || *stored.WorkshopFixedIP != want.FixedIP || network.GlobalIPSelector.GetFixedIP() != want.FixedIP {
+	if app.GetWorkshopIPSettings() != want || stored.WorkshopPreferredIP == nil || !*stored.WorkshopPreferredIP || stored.WorkshopFixedIP == nil || *stored.WorkshopFixedIP != want.FixedIP || stored.WorkshopIPOperator != want.Operator || network.GlobalIPSelector.GetFixedIP() != want.FixedIP {
 		t.Fatalf("saved pair disagrees with active pair: active=%+v stored=%+v", app.GetWorkshopIPSettings(), stored)
 	}
 	if stored.Theme != "dark" || stored.DefaultDirectory != "saved-directory" || stored.APILine != "backup" || stored.WorkshopDNS == nil || stored.WorkshopDNS.Mode != "system" {
@@ -128,11 +135,65 @@ func TestWorkshopIPSettingsPersistPairAndPreserveOtherPreferences(t *testing.T) 
 	if restarted.GetWorkshopIPSettings() != want || network.GlobalIPSelector.GetFixedIP() != want.FixedIP {
 		t.Fatalf("restart lost the saved pair: %+v", restarted.GetWorkshopIPSettings())
 	}
-	if err := restarted.SetWorkshopIPSettings(WorkshopIPSettings{Enabled: false, FixedIP: want.FixedIP}); err != nil {
+	restarted.SetWorkshopPreferredIP(false)
+	if got := restarted.GetWorkshopIPSettings(); got.Enabled || got.FixedIP != want.FixedIP || got.Operator != want.Operator || network.GlobalIPSelector.GetFixedIP() != want.FixedIP {
+		t.Fatalf("disabling lost a saved preference: %+v", got)
+	}
+}
+
+func TestWorkshopIPSettingsOperatorChangeStartsSelection(t *testing.T) {
+	app := newWorkshopIPSettingsTestApp(t)
+	app.workshopPreferredIP = true
+	selector := &workshopIPSettingsFixtureSelector{
+		bestIP: "192.0.2.7", speed: 7.5, finished: make(chan struct{}, 1),
+	}
+	stale := app.snapshotConfig()
+	want := WorkshopIPSettings{Enabled: true, Operator: "联通"}
+	saveWorkshopIPFixture(t, app, want, workshopIPSelectionOnChange, selector)
+	select {
+	case <-selector.finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("changing operator did not start automatic selection")
+	}
+	if err := app.SaveAppConfig(stale); err != nil {
 		t.Fatal(err)
 	}
-	if got := restarted.GetWorkshopIPSettings(); got.Enabled || got.FixedIP != want.FixedIP || network.GlobalIPSelector.GetFixedIP() != want.FixedIP {
-		t.Fatalf("disabling unexpectedly discarded the fixed address: %+v", got)
+	stored := readWorkshopIPSettingsFixture(t, app.configPath)
+	_, best, speed, _, gets := selector.snapshot()
+	if app.GetWorkshopIPSettings() != want || stored.WorkshopIPOperator != want.Operator || best != "" || speed != 0 || gets != 1 {
+		t.Fatalf("operator change did not replace the old result and survive an older save: active=%+v stored=%q best=%q", app.GetWorkshopIPSettings(), stored.WorkshopIPOperator, best)
+	}
+}
+
+func TestWorkshopIPSettingsLegacyConfigHasNoOperator(t *testing.T) {
+	replaceWorkshopIPSelectorForTest(t)
+	app := newConfigTestApp(t)
+	if err := os.WriteFile(app.configPath, []byte(`{"migrationVersion":6,"workshopPreferredIP":false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app.loadConfig()
+	stored := readWorkshopIPSettingsFixture(t, app.configPath)
+	if app.GetWorkshopIPSettings() != (WorkshopIPSettings{}) || stored.WorkshopIPOperator != "" || stored.MigrationVersion != configMigrationVersion {
+		t.Fatalf("legacy config did not migrate with no operator preference: %+v", stored)
+	}
+	if err := app.SetWorkshopIPSettings(WorkshopIPSettings{Operator: "电信,移动"}); err == nil {
+		t.Fatal("settings accepted more than one operator")
+	}
+	if app.GetWorkshopIPSettings() != (WorkshopIPSettings{}) {
+		t.Fatal("invalid operator changed active settings")
+	}
+}
+
+func TestWorkshopIPReselectionRequiresAutomaticMode(t *testing.T) {
+	app := newConfigTestApp(t)
+	app.workshopPreferredIP = false
+	if err := app.ReselectWorkshopIP(); err == nil {
+		t.Fatal("reselection started with acceleration disabled")
+	}
+	app.workshopPreferredIP = true
+	app.workshopFixedIP = "192.0.2.8"
+	if err := app.ReselectWorkshopIP(); err == nil {
+		t.Fatal("reselection started with a fixed IP")
 	}
 }
 

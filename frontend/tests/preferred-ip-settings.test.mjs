@@ -76,7 +76,8 @@ class Element {
     for (const callback of this.listeners.get(type) || []) await callback(event);
   }
   async click() { if (!this.disabled) await this.dispatch("click"); }
-  focus() { this.focused = true; }
+  focus() { this.focused = true; document.activeElement = this; }
+  getBoundingClientRect() { return this.bounds ?? { top: 0, bottom: 0, height: 0 }; }
   contains(node) { return node === this || this.children.some((child) => child.contains(node)); }
   matches(selector) {
     const attrs = [...selector.matchAll(/\[([\w-]+)(?:=["']?([^\]"']+)["']?)?\]/g)];
@@ -109,7 +110,7 @@ globalThis.document = {
   removeEventListener(type, callback) { documentListeners.set(type, (documentListeners.get(type) || []).filter((listener) => listener !== callback)); },
   dispatchEvent(event) { for (const callback of documentListeners.get(event.type) || []) callback(event); return true; },
 };
-globalThis.window = { addEventListener() {}, removeEventListener() {} };
+globalThis.window = { innerHeight: 760, addEventListener() {}, removeEventListener() {} };
 
 const configURL = new URL("../src/js/core/config.js", import.meta.url).href;
 const hooks = registerHooks({
@@ -133,8 +134,9 @@ let notifications;
 let mounted;
 test.beforeEach(async () => {
   document.body.replaceChildren();
+  document.activeElement = document.body;
   mounted = [];
-  persisted = { enabled: true, fixedIP: "" };
+  persisted = { enabled: true, fixedIP: "", operator: "" };
   writes = [];
   genericSaves = 0;
   notifications = [];
@@ -160,6 +162,7 @@ async function mount(overrides = {}) {
     isCurrentRender: () => current && container.isConnected,
     GetWorkshopIPSettings: async () => ({ ...persisted }),
     SetWorkshopIPSettings: async (next) => { writes.push({ ...next }); persisted = { ...next }; },
+    ReselectWorkshopIP: async () => {},
     GetWorkshopIPOptions: async () => { optionCalls++; return [{ ip: "192.0.2.4", category: "候选" }]; },
     GetAPILineStatus: async () => ({ line: getAPILineSnapshot().line, ipPoolFallback: false }),
     IsSelectingIP: async () => false,
@@ -188,6 +191,17 @@ function trigger(form) { return form.querySelector("#settings-ip-option-trigger"
 function menu(form) { return form.querySelector("#settings-ip-option-menu"); }
 function status(form) { return form.querySelector("#settings-ip-status"); }
 function error(form) { return form.querySelector("#settings-preferred-ip-error"); }
+function autoTools(form) { return form.querySelector("#settings-auto-ip-tools"); }
+function fixedTools(form) { return form.querySelector("#settings-fixed-ip-tools"); }
+function operator(form) { return form.querySelector("#settings-ip-operator"); }
+function operatorMenu(form) { return form.querySelector("#settings-ip-operator-menu"); }
+function operatorOptions(form) { return operatorMenu(form).querySelectorAll('[role="option"]'); }
+function selectedOperator(form) { return operatorOptions(form).find((node) => node.getAttribute("aria-selected") === "true"); }
+function reselect(form) { return form.querySelector("#settings-ip-reselect"); }
+async function setOperator(form, value) {
+  await operator(form).click();
+  await operatorOptions(form).find((node) => node.dataset.value === value).click();
+}
 async function setEnabled(form, value) {
   toggle(form).checked = value;
   await toggle(form).dispatch("change");
@@ -206,6 +220,41 @@ async function fixedDraft(form, value) {
 }
 async function settle() { for (let index = 0; index < 20; index++) await Promise.resolve(); }
 
+test("mode controls appear directly after their own option and are hidden in the other mode", async () => {
+  const h = await mount();
+  const modeOrder = h.form.querySelectorAll('input[name="settings-ip-mode"], #settings-auto-ip-tools, #settings-fixed-ip-tools');
+  assert.deepEqual(modeOrder, [mode(h.form, "auto"), autoTools(h.form), mode(h.form, "fixed"), fixedTools(h.form)]);
+  const visible = (node) => !node.hidden && node.style.display !== "none";
+  assert.equal(visible(autoTools(h.form)), true);
+  assert.equal(visible(fixedTools(h.form)), false);
+
+  await choose(h.form, "fixed");
+  assert.equal(visible(autoTools(h.form)), false);
+  assert.equal(visible(fixedTools(h.form)), true);
+  await choose(h.form, "auto");
+  assert.equal(visible(autoTools(h.form)), true);
+  assert.equal(visible(fixedTools(h.form)), false);
+  await setEnabled(h.form, false);
+  assert.equal(visible(autoTools(h.form)), false);
+  assert.equal(visible(h.form.querySelector("#settings-ip-mode-section")), false);
+});
+
+test("both modes place their compact controls next to the corresponding heading and explanation", async () => {
+  const h = await mount();
+  for (const [tools, title, explanation, fields] of [
+    [autoTools(h.form), "网络运营商", "优先测速推荐节点", [operator(h.form), reselect(h.form)]],
+    [fixedTools(h.form), "固定 IP", "选择候选或输入地址", [trigger(h.form), input(h.form)]],
+  ]) {
+    const info = tools.querySelector(".setting-row-info");
+    const controls = tools.querySelector(".setting-row-control");
+    assert.equal(info.querySelector(".setting-row-label").textContent, title);
+    assert.equal(info.querySelector(".setting-row-desc").textContent, explanation);
+    assert.equal(fields.every((field) => controls.contains(field)), true);
+  }
+  const operatorDescription = h.form.querySelector("#settings-ip-operator-description");
+  assert.equal(operator(h.form).getAttribute("aria-describedby"), operatorDescription.id);
+});
+
 test("the IP card has no Save, Cancel or unsaved-guidance surface", async () => {
   const h = await mount();
   assert.ok(h.form);
@@ -218,14 +267,15 @@ test("the IP card has no Save, Cancel or unsaved-guidance surface", async () => 
   assert.deepEqual(writes, [], "confirming an unchanged pair without queued work is a no-op");
 });
 
-test("the enable toggle immediately applies one atomic pair and only updates the two IP cache fields", async () => {
+test("the enable toggle immediately applies the IP settings and updates their cache fields", async () => {
   const h = await mount();
   await setEnabled(h.form, false);
   await settle();
-  assert.deepEqual(writes, [{ enabled: false, fixedIP: "" }]);
+  assert.deepEqual(writes, [{ enabled: false, fixedIP: "", operator: "" }]);
   assert.deepEqual(persisted, writes[0]);
   assert.equal(getConfig().workshopPreferredIP, false);
   assert.equal(getConfig().workshopFixedIP, "");
+  assert.equal(getConfig().workshopIPOperator, "");
   assert.equal(getConfig().theme, "dark");
   assert.equal(getConfig().apiLine, "primary");
   assert.deepEqual(getConfig().workshopDNS, { mode: "alidns", customAddress: "" });
@@ -234,7 +284,7 @@ test("the enable toggle immediately applies one atomic pair and only updates the
 });
 
 test("automatic mode immediately clears the fixed IP while disabled fixed settings retain their mode", async () => {
-  persisted = { enabled: false, fixedIP: "192.0.2.9" };
+  persisted = { enabled: false, fixedIP: "192.0.2.9", operator: "" };
   const h = await mount();
   assert.equal(toggle(h.form).checked, false);
   assert.equal(mode(h.form, "fixed").checked, true);
@@ -242,9 +292,9 @@ test("automatic mode immediately clears the fixed IP while disabled fixed settin
   await setEnabled(h.form, true);
   await choose(h.form, "auto");
   await settle();
-  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.9" }, { enabled: true, fixedIP: "" }]);
+  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.9", operator: "" }, { enabled: true, fixedIP: "", operator: "" }]);
   assert.equal(input(h.form).value, "");
-  assert.deepEqual(persisted, { enabled: true, fixedIP: "" });
+  assert.deepEqual(persisted, { enabled: true, fixedIP: "", operator: "" });
 });
 
 test("fixed mode and each typed character remain pending until a valid address is confirmed", async () => {
@@ -261,7 +311,7 @@ test("fixed mode and each typed character remain pending until a valid address i
   await input(h.form).dispatch("blur");
   await h.form.dispatch("submit");
   await settle();
-  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.9" }]);
+  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.9", operator: "" }]);
   assert.match(status(h.form).textContent, /当前固定 IP.*192\.0\.2\.9/);
   assert.equal(notifications.length, 0);
 });
@@ -273,7 +323,7 @@ test("Enter confirms a valid manual address and later change or blur does not du
   await input(h.form).dispatch("change");
   await input(h.form).dispatch("blur");
   await settle();
-  assert.deepEqual(writes, [{ enabled: true, fixedIP: "2001:db8::1" }]);
+  assert.deepEqual(writes, [{ enabled: true, fixedIP: "2001:db8::1", operator: "" }]);
   assert.equal(input(h.form).value, "2001:db8::1");
 });
 
@@ -289,7 +339,7 @@ test("empty or malformed fixed confirmations show an inline Chinese error and se
     assert.match(error(h.form).textContent, /有效.*IPv4.*IPv6/);
   }
   assert.deepEqual(writes, []);
-  assert.deepEqual(persisted, { enabled: true, fixedIP: "" });
+  assert.deepEqual(persisted, { enabled: true, fixedIP: "", operator: "" });
 });
 
 test("invalid blur reports validation without stealing focus back from the next control", async () => {
@@ -304,7 +354,7 @@ test("invalid blur reports validation without stealing focus back from the next 
 
 for (const action of ["candidate", "auto mode", "disable", "dropdown trigger"]) {
   test(`blur toward ${action} defers the manual draft and lets the discrete action own its one pair`, async () => {
-    persisted = { enabled: true, fixedIP: "192.0.2.9" };
+    persisted = { enabled: true, fixedIP: "192.0.2.9", operator: "" };
     const h = await mount();
     await typeIP(h.form, "192.0.2.8");
     const target = action === "candidate" ? menu(h.form).querySelector(".settings-ip-option")
@@ -318,9 +368,9 @@ for (const action of ["candidate", "auto mode", "disable", "dropdown trigger"]) 
     else if (action === "disable") await setEnabled(h.form, false);
     else await target.click();
     await settle();
-    const expected = action === "candidate" ? [{ enabled: true, fixedIP: "192.0.2.4" }]
-      : action === "auto mode" ? [{ enabled: true, fixedIP: "" }]
-      : action === "disable" ? [{ enabled: false, fixedIP: "192.0.2.9" }] : [];
+    const expected = action === "candidate" ? [{ enabled: true, fixedIP: "192.0.2.4", operator: "" }]
+      : action === "auto mode" ? [{ enabled: true, fixedIP: "", operator: "" }]
+      : action === "disable" ? [{ enabled: false, fixedIP: "192.0.2.9", operator: "" }] : [];
     assert.deepEqual(writes, expected);
     if (action === "dropdown trigger") assert.equal(input(h.form).value, "192.0.2.8");
   });
@@ -328,13 +378,13 @@ for (const action of ["candidate", "auto mode", "disable", "dropdown trigger"]) 
 
 for (const priorFixedIP of ["", "192.0.2.9"]) {
   test(`explicit disable discards an invalid manual draft and retains saved fixed IP ${priorFixedIP || '(auto)'}`, async () => {
-    persisted = { enabled: true, fixedIP: priorFixedIP };
+    persisted = { enabled: true, fixedIP: priorFixedIP, operator: "" };
     const h = await mount();
     await fixedDraft(h.form, "invalid address");
     await setEnabled(h.form, false);
     await settle();
-    assert.deepEqual(writes, [{ enabled: false, fixedIP: priorFixedIP }]);
-    assert.deepEqual(persisted, { enabled: false, fixedIP: priorFixedIP });
+    assert.deepEqual(writes, [{ enabled: false, fixedIP: priorFixedIP, operator: "" }]);
+    assert.deepEqual(persisted, { enabled: false, fixedIP: priorFixedIP, operator: "" });
     assert.equal(input(h.form).value, priorFixedIP);
     assert.equal(mode(h.form, priorFixedIP ? "fixed" : "auto").checked, true);
   });
@@ -350,7 +400,7 @@ test("a candidate choice immediately applies its pair while opening and closing 
   await trigger(h.form).click();
   await menu(h.form).querySelector(".settings-ip-option").click();
   await settle();
-  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.4" }]);
+  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.4", operator: "" }]);
   assert.equal(input(h.form).value, "192.0.2.4");
   assert.equal(menu(h.form).classList.contains("hidden"), true);
   await trigger(h.form).click();
@@ -359,18 +409,49 @@ test("a candidate choice immediately applies its pair while opening and closing 
   assert.equal(h.optionCalls, 1);
 });
 
+test("the fixed candidate menu opens on the roomier side and limits height to the panel", async () => {
+  persisted.fixedIP = "192.0.2.9";
+  const h = await mount();
+  const tools = fixedTools(h.form);
+  const popup = menu(h.form);
+  h.panel.bounds = { top: 120, bottom: 720, height: 600 };
+  popup.bounds = { top: 0, bottom: 240, height: 240 };
+  tools.bounds = { top: 540, bottom: 590, height: 50 };
+  await trigger(h.form).click();
+  assert.equal(popup.classList.contains("settings-ip-option-menu-up"), true);
+  await trigger(h.form).click();
+
+  h.panel.bounds = { top: 380, bottom: 620, height: 240 };
+  tools.bounds = { top: 435, bottom: 480, height: 45 };
+  await trigger(h.form).click();
+  assert.equal(popup.classList.contains("settings-ip-option-menu-up"), false);
+  const height = Number.parseFloat(popup.style.maxHeight);
+  assert.ok(height > 0 && height <= 140, "height must fit inside the panel below the fixed row");
+});
+
 test("autosave locks every IP control and candidate and coalesces repeated confirmations", async () => {
   const gate = Promise.withResolvers();
   const h = await mount({ SetWorkshopIPSettings: async (next) => { writes.push({ ...next }); await gate.promise; persisted = { ...next }; } });
   await fixedDraft(h.form, "192.0.2.9");
   const pending = input(h.form).dispatch("blur");
   await settle();
-  for (const control of h.form.querySelectorAll("input, button")) assert.equal(control.disabled, true, control.id || control.textContent);
-  await input(h.form).dispatch("blur");
-  await h.form.dispatch("submit");
-  assert.equal(writes.length, 1);
-  gate.resolve();
-  await pending;
+  try {
+    const menu = operatorMenu(h.form);
+    const button = operator(h.form);
+    for (const control of h.form.querySelectorAll("input, button")) {
+      if (control === button || menu.contains(control)) continue;
+      assert.equal(control.disabled, true, control.id || control.textContent);
+    }
+    assert.equal(button.getAttribute("aria-disabled"), "true");
+    await button.click();
+    assert.equal(menu.classList.contains("hidden"), true);
+    await input(h.form).dispatch("blur");
+    await h.form.dispatch("submit");
+    assert.equal(writes.length, 1);
+  } finally {
+    gate.resolve();
+    await pending;
+  }
   await settle();
   await input(h.form).dispatch("blur");
   assert.equal(writes.length, 1);
@@ -404,7 +485,7 @@ test("late candidate loading cannot unlock controls or alter input during an aut
 
 for (const action of ["toggle", "mode", "candidate"]) {
   test(`a failed discrete ${action} action rolls controls back to the saved pair`, async () => {
-    persisted = { enabled: true, fixedIP: "192.0.2.9" };
+    persisted = { enabled: true, fixedIP: "192.0.2.9", operator: "" };
     const h = await mount({ SetWorkshopIPSettings: async (next) => { writes.push({ ...next }); throw new Error("https://private.invalid/ secret=fixture-secret"); } });
     const oldCache = getConfig();
     const oldStatus = status(h.form).textContent;
@@ -449,7 +530,7 @@ test("a failed manual confirmation retains input, cache and effective status and
   await input(h.form).dispatch("blur");
   await settle();
   assert.equal(writes.length, 2);
-  assert.deepEqual(persisted, { enabled: true, fixedIP: "192.0.2.9" });
+  assert.deepEqual(persisted, { enabled: true, fixedIP: "192.0.2.9", operator: "" });
 });
 
 test("leaving discards unconfirmed text and detached controls cannot confirm it", async () => {
@@ -510,11 +591,11 @@ test("a getter started before an old autosave completes cannot restore an outdat
   await settle();
   saveGate.resolve();
   await saving;
-  readGate.resolve({ enabled: true, fixedIP: "" });
+  readGate.resolve({ enabled: true, fixedIP: "", operator: "" });
   const latest = await opening;
   assert.equal(toggle(latest.form).checked, false);
   assert.equal(mode(latest.form, "auto").checked, true);
-  assert.deepEqual(writes, [{ enabled: false, fixedIP: "" }]);
+  assert.deepEqual(writes, [{ enabled: false, fixedIP: "", operator: "" }]);
 });
 
 test("clicking the already checked radio on a new page queues its pair behind an older pending change", async () => {
@@ -527,13 +608,13 @@ test("clicking the already checked radio on a new page queues its pair behind an
   const latest = await mount({ SetWorkshopIPSettings: setter });
   const second = mode(latest.form, "auto").click();
   await settle();
-  assert.deepEqual(writes, [{ enabled: false, fixedIP: "" }]);
+  assert.deepEqual(writes, [{ enabled: false, fixedIP: "", operator: "" }]);
   gate.resolve();
   await first;
   await second;
   await settle();
-  assert.deepEqual(writes, [{ enabled: false, fixedIP: "" }, { enabled: true, fixedIP: "" }]);
-  assert.deepEqual(persisted, { enabled: true, fixedIP: "" });
+  assert.deepEqual(writes, [{ enabled: false, fixedIP: "", operator: "" }, { enabled: true, fixedIP: "", operator: "" }]);
+  assert.deepEqual(persisted, { enabled: true, fixedIP: "", operator: "" });
   assert.equal(getConfig().workshopPreferredIP, true);
   assert.equal(genericSaves, 0);
 });
@@ -547,7 +628,8 @@ test("late candidates use current unconfirmed input without applying or overwrit
   gate.resolve([{ ip: "192.0.2.9", category: "旧选择" }, { ip: "192.0.2.8", category: "新选择" }]);
   await settle();
   assert.equal(input(h.form).value, "192.0.2.8");
-  assert.match(trigger(h.form).textContent, /192\.0\.2\.8/);
+  assert.equal(trigger(h.form).textContent, "推荐固定 IP");
+  assert.match(trigger(h.form).getAttribute("aria-label"), /192\.0\.2\.8/);
   const selected = menu(h.form).querySelectorAll(".settings-ip-option").find((node) => node.classList.contains("active"));
   assert.equal(selected?.dataset.value, "192.0.2.8");
   assert.deepEqual(writes, []);
@@ -652,7 +734,7 @@ test("literal normalization preserves all valid IP ranges and rejects URL, netwo
 });
 
 test("clicking the already checked fixed radio confirms manual text and keeps manual versus discrete failure semantics", async () => {
-  persisted = { enabled: true, fixedIP: "192.0.2.9" };
+  persisted = { enabled: true, fixedIP: "192.0.2.9", operator: "" };
   let fail = false;
   const setter = async (next) => {
     writes.push({ ...next });
@@ -666,7 +748,7 @@ test("clicking the already checked fixed radio confirms manual text and keeps ma
   assert.deepEqual(writes, []);
   await fixed.click();
   await settle();
-  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.8" }]);
+  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.8", operator: "" }]);
   assert.equal(input(h.form).value, "192.0.2.8");
 
   fail = true;
@@ -677,11 +759,11 @@ test("clicking the already checked fixed radio confirms manual text and keeps ma
   assert.equal(input(h.form).value, "192.0.2.7", "a checked-radio manual confirmation failure preserves the typed address");
   assert.equal(mode(h.form, "fixed").checked, true);
   assert.equal(error(h.form).hidden, false);
-  assert.deepEqual(persisted, { enabled: true, fixedIP: "192.0.2.8" });
+  assert.deepEqual(persisted, { enabled: true, fixedIP: "192.0.2.8", operator: "" });
   assert.match(status(h.form).textContent, /192\.0\.2\.8/);
 
   h.leave();
-  persisted = { enabled: true, fixedIP: "" };
+  persisted = { enabled: true, fixedIP: "", operator: "" };
   const next = await mount({ SetWorkshopIPSettings: setter });
   await typeIP(next.form, "192.0.2.6");
   await choose(next.form, "fixed");
@@ -690,9 +772,9 @@ test("clicking the already checked fixed radio confirms manual text and keeps ma
   assert.equal(input(next.form).value, "");
   assert.equal(error(next.form).hidden, false);
   assert.deepEqual(writes, [
-    { enabled: true, fixedIP: "192.0.2.8" },
-    { enabled: true, fixedIP: "192.0.2.7" },
-    { enabled: true, fixedIP: "192.0.2.6" },
+    { enabled: true, fixedIP: "192.0.2.8", operator: "" },
+    { enabled: true, fixedIP: "192.0.2.7", operator: "" },
+    { enabled: true, fixedIP: "192.0.2.6", operator: "" },
   ]);
 });
 
@@ -708,7 +790,7 @@ test("leaving the card after a trigger focus transfer confirms once while intern
   document.body.append(sidebar);
   const pending = h.form.dispatch("focusout", { target: trigger(h.form), relatedTarget: sidebar });
   await settle();
-  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.9" }]);
+  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.9", operator: "" }]);
   await h.form.dispatch("focusout", { target: trigger(h.form), relatedTarget: sidebar });
   await input(h.form).dispatch("blur", { relatedTarget: sidebar });
   await h.form.dispatch("submit");
@@ -718,11 +800,11 @@ test("leaving the card after a trigger focus transfer confirms once while intern
   await settle();
   await h.form.dispatch("focusout", { relatedTarget: sidebar });
   assert.equal(writes.length, 1);
-  assert.deepEqual(persisted, { enabled: true, fixedIP: "192.0.2.9" });
+  assert.deepEqual(persisted, { enabled: true, fixedIP: "192.0.2.9", operator: "" });
 });
 
 test("a queued disable preserves the newest confirmed fixed IP instead of its stale page snapshot", async () => {
-  persisted = { enabled: true, fixedIP: "192.0.2.9" };
+  persisted = { enabled: true, fixedIP: "192.0.2.9", operator: "" };
   const gate = Promise.withResolvers();
   const setter = async (next) => {
     writes.push({ ...next });
@@ -738,17 +820,138 @@ test("a queued disable preserves the newest confirmed fixed IP instead of its st
   assert.equal(input(latest.form).value, "192.0.2.9", "the new page initially reads the last committed pair");
   const second = setEnabled(latest.form, false);
   await settle();
-  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.8" }]);
+  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.8", operator: "" }]);
   gate.resolve();
   await first;
   await second;
   await settle();
-  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.8" }, { enabled: false, fixedIP: "192.0.2.8" }]);
-  assert.deepEqual(persisted, { enabled: false, fixedIP: "192.0.2.8" });
+  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.8", operator: "" }, { enabled: false, fixedIP: "192.0.2.8", operator: "" }]);
+  assert.deepEqual(persisted, { enabled: false, fixedIP: "192.0.2.8", operator: "" });
   assert.equal(toggle(latest.form).checked, false);
   assert.equal(mode(latest.form, "fixed").checked, true);
   assert.equal(input(latest.form).value, "192.0.2.8");
   assert.equal(getConfig().workshopPreferredIP, false);
   assert.equal(getConfig().workshopFixedIP, "192.0.2.8");
   assert.equal(genericSaves, 0);
+});
+
+test("operators default to unspecified in old settings and remain saved through mode changes", async () => {
+  delete persisted.operator;
+  const h = await mount();
+  assert.equal(autoTools(h.form).hidden, false);
+  assert.equal(selectedOperator(h.form).dataset.value, "");
+  assert.deepEqual(operatorOptions(h.form).map((option) => option.dataset.value), ["", "电信", "移动", "联通"]);
+  await setOperator(h.form, "联通");
+  assert.deepEqual(writes, [{ enabled: true, fixedIP: "", operator: "联通" }]);
+  assert.equal(getConfig().workshopIPOperator, "联通");
+
+  await typeIP(h.form, "192.0.2.9");
+  await choose(h.form, "fixed");
+  assert.equal(autoTools(h.form).hidden, true);
+  assert.deepEqual(persisted, { enabled: true, fixedIP: "192.0.2.9", operator: "联通" });
+  await choose(h.form, "auto");
+  assert.equal(autoTools(h.form).hidden, false);
+  await setEnabled(h.form, false);
+  assert.equal(autoTools(h.form).hidden, true);
+  assert.equal(reselect(h.form).disabled, true);
+  await setEnabled(h.form, true);
+  h.leave();
+  const latest = await mount();
+  assert.equal(selectedOperator(latest.form).dataset.value, "联通");
+  await setOperator(latest.form, "");
+  assert.deepEqual(persisted, { enabled: true, fixedIP: "", operator: "" });
+});
+
+test("the themed operator list preserves selection and supports keyboard navigation and dismissal", async () => {
+  persisted.operator = "移动";
+  const h = await mount();
+  const button = operator(h.form);
+  const popup = operatorMenu(h.form);
+  const [unspecified, telecom, mobile, unicom] = operatorOptions(h.form);
+  assert.equal(button.classList.contains("select-trigger"), true);
+  assert.equal(popup.classList.contains("select-menu"), true);
+  assert.equal(button.getAttribute("aria-controls"), popup.id);
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.equal(popup.classList.contains("hidden"), true);
+
+  await button.dispatch("keydown", { key: "ArrowDown" });
+  assert.equal(button.getAttribute("aria-expanded"), "true");
+  assert.equal(popup.classList.contains("hidden"), false);
+  assert.equal(document.activeElement, mobile);
+  assert.equal(selectedOperator(h.form), mobile);
+  await popup.dispatch("keydown", { target: mobile, key: "ArrowDown" });
+  assert.equal(document.activeElement, unicom);
+  await popup.dispatch("keydown", { target: unicom, key: "ArrowDown" });
+  assert.equal(document.activeElement, unspecified);
+  await popup.dispatch("keydown", { target: unspecified, key: "End" });
+  assert.equal(document.activeElement, unicom);
+  await popup.dispatch("keydown", { target: unicom, key: "Home" });
+  assert.equal(document.activeElement, unspecified);
+  await popup.dispatch("keydown", { target: unspecified, key: "Escape" });
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.equal(document.activeElement, button);
+  assert.deepEqual(writes, []);
+
+  await button.click();
+  await telecom.click();
+  assert.equal(selectedOperator(h.form), telecom);
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.equal(document.activeElement, button);
+  assert.deepEqual(writes, [{ enabled: true, fixedIP: "", operator: "电信" }]);
+
+  await button.click();
+  await choose(h.form, "fixed");
+  assert.equal(popup.classList.contains("hidden"), true);
+  assert.equal(autoTools(h.form).hidden, true);
+});
+
+test("reselection blocks duplicate clicks while running and keeps the last IP visible on failure", async () => {
+  const work = Promise.withResolvers();
+  let selecting = true;
+  let calls = 0;
+  const h = await mount({
+    IsSelectingIP: async () => selecting,
+    ReselectWorkshopIP: () => { calls++; return work.promise; },
+  });
+  assert.equal(reselect(h.form).disabled, true, "automatic background selection also blocks this button");
+  await reselect(h.form).click();
+  assert.equal(calls, 0);
+  selecting = false;
+  await h.emit("ip_selection_end");
+  assert.equal(reselect(h.form).disabled, false);
+
+  const pending = reselect(h.form).click();
+  await settle();
+  assert.equal(reselect(h.form).disabled, true);
+  assert.match(status(h.form).textContent, /正在优选/);
+  await reselect(h.form).dispatch("click");
+  assert.equal(calls, 1);
+  work.reject("重新优选失败，请重试。");
+  await pending;
+  await settle();
+  assert.equal(reselect(h.form).disabled, false);
+  assert.match(error(h.form).textContent, /重新优选失败/);
+  assert.equal(error(h.form).hidden, false);
+  assert.match(status(h.form).textContent, /192\.0\.2\.4/);
+});
+
+test("a reselection result from an older operator leaves the current status and settings intact", async () => {
+  const work = Promise.withResolvers();
+  let best = "192.0.2.4";
+  const h = await mount({
+    ReselectWorkshopIP: () => work.promise,
+    GetCurrentBestIPOption: async () => ({ ip: best, category: "已优选" }),
+  });
+  const pending = reselect(h.form).click();
+  await settle();
+  assert.equal(operator(h.form).getAttribute("aria-disabled"), "false", "the operator can change during a selection");
+  await setOperator(h.form, "移动");
+  best = "192.0.2.6";
+  work.reject("旧设置的重新优选失败");
+  await pending;
+  await settle();
+  assert.equal(selectedOperator(h.form).dataset.value, "移动");
+  assert.equal(error(h.form).hidden, true);
+  assert.match(status(h.form).textContent, /192\.0\.2\.6/);
+  assert.deepEqual(notifications, []);
 });

@@ -99,6 +99,7 @@ type App struct {
 	apiLine                        network.APILine
 	apiGeneration                  uint64
 	workshopFixedIP                string
+	workshopIPOperator             string
 	workshopMetaEnabled            bool
 	workshopUpdateCheckEnabled     bool
 	workshopBrowserTarget          string
@@ -137,6 +138,7 @@ type ConfigFile struct {
 	ModRotationConfig              RotationConfig     `json:"modRotationConfig"`
 	WorkshopPreferredIP            *bool              `json:"workshopPreferredIP,omitempty"`
 	WorkshopFixedIP                *string            `json:"workshopFixedIP,omitempty"`
+	WorkshopIPOperator             string             `json:"workshopIPOperator,omitempty"`
 	WorkshopMetaEnabled            *bool              `json:"workshopMetaEnabled,omitempty"`
 	WorkshopUpdateCheckEnabled     *bool              `json:"workshopUpdateCheckEnabled,omitempty"`
 	WorkshopBrowserTarget          *string            `json:"workshopBrowserTarget,omitempty"`
