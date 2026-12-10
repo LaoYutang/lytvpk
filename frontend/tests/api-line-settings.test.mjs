@@ -47,6 +47,9 @@ class Element {
   setAttribute(name, value) { this.attributes.set(name, value); }
   addEventListener(type, listener) { this.listeners.set(type, listener); }
   dispatch(type) { return this.listeners.get(type)?.({ preventDefault() {} }); }
+  closest(selector) {
+    return selector === this.tagName || selector === `#${this.id}` ? this : this.parent?.closest(selector) ?? null;
+  }
   querySelectorAll(selector) {
     return this.children.flatMap((child) => [
       ...(selector === child.tagName || selector === `#${child.id}` ? [child] : []),

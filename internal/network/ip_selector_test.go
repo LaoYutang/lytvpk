@@ -1,23 +1,25 @@
 package network
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 )
 
 func TestDecodeIPOptionsNormalizesEntries(t *testing.T) {
 	options, err := decodeIPOptions(strings.NewReader(`[
-		{"ip":"23.59.72.59","category":"steam官方-韩国"},
+		{"ip":"23.59.72.59","category":"steam官方-韩国","recommend":"移动,联通"},
 		{"ip":"23.55.51.221","category":""},
 		{"ip":"not-an-ip","category":"坏数据"},
-		{"ip":"23.59.72.59","category":"重复分类"}
+		{"ip":"::ffff:23.59.72.59","category":"重复分类","recommend":"电信"}
 	]`))
 	if err != nil {
 		t.Fatalf("decodeIPOptions returned error: %v", err)
 	}
 
 	want := []IPOption{
-		{IP: "23.59.72.59", Category: "steam官方-韩国"},
+		{IP: "23.59.72.59", Category: "steam官方-韩国", Recommend: "移动,联通,电信"},
 		{IP: "23.55.51.221", Category: uncategorizedIPCategory},
 	}
 	if len(options) != len(want) {
@@ -96,5 +98,77 @@ func TestGetIPOptionsUsesProcessCache(t *testing.T) {
 	}
 	if len(second) != 1 || second[0].Category != "steam官方-韩国" {
 		t.Fatalf("expected cached copy to remain intact, got %#v", second)
+	}
+}
+
+func TestRetestRefreshesCurrentLineAndReservesSelectionBeforeCallback(t *testing.T) {
+	selector := &IPSelector{}
+	selector.ApplySettings(true, "", "联通")
+	selector.SetAPILine(APILineBackup)
+	selector.SetIPOptions([]IPOption{{IP: "203.0.113.1", Category: "上次成功"}})
+	selector.mu.Lock()
+	previous := selector.beginSelectionLocked(context.Background())
+	selector.mu.Unlock()
+	best, err := selector.finishSelection(previous, "203.0.113.1", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation := selector.ipOptionsGeneration
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, err = selector.RetestBestIP(ctx, func() {
+		defer cancel()
+		if !selector.IsSelecting() || selector.ipOptionsLoaded || selector.ipOptionsGeneration != generation+1 || selector.GetAPILine() != APILineBackup {
+			t.Error("manual retest did not reserve the selection and refresh the current line")
+		}
+		if _, duplicateErr := selector.RetestBestIP(ctx, func() { t.Error("duplicate retest started") }); duplicateErr == nil {
+			t.Error("concurrent retest was accepted")
+		}
+	})
+	if !errors.Is(err, context.Canceled) || selector.IsSelecting() || selector.GetCachedBestIPOption() != best || selector.GetCachedSpeed() != 7 {
+		t.Fatalf("retest did not preserve the previous record after cancellation: option=%+v speed=%v err=%v", selector.GetCachedBestIPOption(), selector.GetCachedSpeed(), err)
+	}
+}
+
+func TestSelectionOnlyUpdatesSuccessfulCurrentSettings(t *testing.T) {
+	selector := &IPSelector{}
+	selector.ApplySettings(true, "", "电信")
+	selector.SetIPOptions([]IPOption{{IP: "203.0.113.1", Category: "上次成功"}})
+	start := func() *ipSelection {
+		selector.mu.Lock()
+		defer selector.mu.Unlock()
+		return selector.beginSelectionLocked(context.Background())
+	}
+
+	best, err := selector.finishSelection(start(), "203.0.113.1", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := start()
+	selector.SetIPOptions([]IPOption{{IP: "203.0.113.2", Category: "候选"}})
+	if _, err := selector.finishSelection(failed, "", 0); err == nil || selector.GetCachedBestIPOption() != best || selector.GetCachedSpeed() != 7 {
+		t.Fatalf("failed retest overwrote the previous result: option=%+v speed=%v err=%v", selector.GetCachedBestIPOption(), selector.GetCachedSpeed(), err)
+	}
+
+	stale := start()
+	selector.ApplySettings(true, "", "移动")
+	selector.ApplySettings(true, "", "电信")
+	if stale.ctx.Err() == nil {
+		t.Fatal("operator changes did not cancel the old selection")
+	}
+	if _, err := selector.finishSelection(stale, "203.0.113.2", 9); err == nil || selector.GetCachedBestIP() != "" || selector.GetCachedSpeed() != 0 {
+		t.Fatalf("stale selection replaced the result after an operator change: ip=%q err=%v", selector.GetCachedBestIP(), err)
+	}
+
+	selector.ApplySettings(true, "203.0.113.3", "移动")
+	if got := selector.GetBestIP("unused"); got != "203.0.113.3" {
+		t.Fatalf("configured fixed address changed: %q", got)
+	}
+	if _, err := selector.RetestBestIP(context.Background(), nil); err == nil {
+		t.Fatal("retest was allowed in fixed mode")
+	}
+	selector.ApplySettings(false, "", "移动")
+	if _, err := selector.RetestBestIP(context.Background(), nil); err == nil {
+		t.Fatal("retest was allowed while disabled")
 	}
 }

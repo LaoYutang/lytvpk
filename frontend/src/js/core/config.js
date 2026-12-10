@@ -24,6 +24,7 @@ const DEFAULT_CONFIG = {
   workshopPreferredIP: true,
   workshopDNS: { mode: "dnspod", customAddress: "" },
   workshopFixedIP: "",
+  workshopIPOperator: "",
   workshopMetaEnabled: true,
   workshopUpdateCheckEnabled: false,
   workshopBrowserTarget: "mirror",
@@ -100,6 +101,7 @@ export function saveConfig(config) {
     workshopDNS: configCache.workshopDNS,
     workshopPreferredIP: configCache.workshopPreferredIP,
     workshopFixedIP: configCache.workshopFixedIP,
+    workshopIPOperator: configCache.workshopIPOperator,
     // Server view changes use their own setter; old preference snapshots cannot undo them.
     serverDisplayMode: configCache.serverDisplayMode,
   });

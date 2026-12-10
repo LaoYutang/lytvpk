@@ -229,6 +229,8 @@ export function RenameSnapshot(arg1:string,arg2:string):Promise<void>;
 
 export function RenameVPKFile(arg1:string,arg2:string):Promise<string>;
 
+export function ReselectWorkshopIP():Promise<void>;
+
 export function RestartApplication():Promise<void>;
 
 export function RestartPanelServer(arg1:string):Promise<string>;
