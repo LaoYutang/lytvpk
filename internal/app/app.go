@@ -90,6 +90,10 @@ type App struct {
 	workshopHistoryMu      sync.Mutex
 	snapshotMu             sync.Mutex
 	pendingRestorePlan     *snapshotPendingRestorePlan
+	mcpMu                  sync.Mutex
+	mcpRuntime             *mcpRuntime
+	mcpError               string
+	mcpShuttingDown        bool
 
 	// 配置项
 	modRotationConfig              RotationConfig
@@ -129,6 +133,8 @@ type App struct {
 	problemScanPath                string
 	workshopHistoryPath            string
 	snapshotDirectory              string
+	mcpSettings                    MCPSettings
+	mcpTokenDigest                 string
 }
 
 // ConfigFile 定义配置文件结构
@@ -161,7 +167,11 @@ type ConfigFile struct {
 	LastUpdateCheckTime            string             `json:"lastUpdateCheckTime"`
 	WindowState                    *WindowState       `json:"windowState,omitempty"`
 	SnapshotDirectory              string             `json:"snapshotDirectory,omitempty"`
-	// v2: localStorage migrated; v3: workshop DNS; v4: sorting; v5: API line; v6: server view.
+	MCPSettings                    MCPSettings        `json:"mcpSettings,omitempty"`
+	MCPTokenDigest                 string             `json:"mcpTokenDigest,omitempty"`
+	// v2: localStorage migrated; v3: workshop DNS; v4: sorting; v5: API line.
+	// v6: server view; v7: preferred Workshop IP operator; v8: MCP settings.
+	// v9: configurable local MCP port.
 	MigrationVersion int `json:"migrationVersion"`
 }
 

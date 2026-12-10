@@ -206,6 +206,10 @@ export function GetDownloadTasks() {
   return window['go']['app']['App']['GetDownloadTasks']();
 }
 
+export function GetMCPStatus() {
+  return window['go']['app']['App']['GetMCPStatus']();
+}
+
 export function GetMapName(arg1) {
   return window['go']['app']['App']['GetMapName'](arg1);
 }
@@ -478,6 +482,14 @@ export function RetryPanelMapUpload(arg1) {
   return window['go']['app']['App']['RetryPanelMapUpload'](arg1);
 }
 
+export function RevokeMCPToken() {
+  return window['go']['app']['App']['RevokeMCPToken']();
+}
+
+export function RotateMCPToken() {
+  return window['go']['app']['App']['RotateMCPToken']();
+}
+
 export function RotateMods() {
   return window['go']['app']['App']['RotateMods']();
 }
@@ -548,6 +560,10 @@ export function SetAPILine(arg1) {
 
 export function SetAddonListOrder(arg1) {
   return window['go']['app']['App']['SetAddonListOrder'](arg1);
+}
+
+export function SetMCPSettings(arg1) {
+  return window['go']['app']['App']['SetMCPSettings'](arg1);
 }
 
 export function SetModRotation(arg1) {

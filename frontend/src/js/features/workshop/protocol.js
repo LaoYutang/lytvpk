@@ -18,8 +18,8 @@ document.addEventListener("app:page-change", (event) => {
 
 export async function handleProtocolParse(workshopId) {
   cancelPendingWorkshopOpen();
-  workshopDeps.showNotification(`正在解析工坊ID: ${workshopId}`, "info");
-  return workshopDeps.openWorkshopParse(workshopId);
+  workshopDeps.showNotification("已填入工坊 ID，请点击「解析」。", "info");
+  return workshopDeps.openWorkshopParse(workshopId, { autoParse: false });
 }
 
 export async function handleProtocolWorkshop(workshopId) {

@@ -110,7 +110,7 @@ test.beforeEach((t) => {
     closeModal() {},
     showNotification: (message) => notifications.push(message),
     showError: (message) => errors.push(message),
-    openWorkshopParse: (id) => parsed.push(id),
+    openWorkshopParse: (id, options) => parsed.push({ id, options }),
     IsSelectingIP: async () => false,
     EventsOn(event, listener) {
       assert.equal(event, "ip_selection_end");
@@ -237,10 +237,10 @@ test("a newer protocol request or parse action invalidates an older delayed open
   assert.deepEqual(requests, ["101009"]);
   const delayed = handleProtocolWorkshop("101010");
   await settle();
-  await handleProtocolParse("101011");
+  await handleProtocolParse("101011,101012");
   await delayed;
   t.mock.timers.tick(500);
   await settle();
   assert.deepEqual(requests, ["101009"]);
-  assert.deepEqual(parsed, ["101011"]);
+  assert.deepEqual(parsed, [{ id: "101011,101012", options: { autoParse: false } }]);
 });
