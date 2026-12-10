@@ -92,6 +92,7 @@ export namespace app {
 	    modRotationConfig: RotationConfig;
 	    workshopPreferredIP?: boolean;
 	    workshopFixedIP?: string;
+	    workshopIPOperator?: string;
 	    workshopMetaEnabled?: boolean;
 	    workshopUpdateCheckEnabled?: boolean;
 	    workshopBrowserTarget?: string;
@@ -127,6 +128,7 @@ export namespace app {
 	        this.modRotationConfig = this.convertValues(source["modRotationConfig"], RotationConfig);
 	        this.workshopPreferredIP = source["workshopPreferredIP"];
 	        this.workshopFixedIP = source["workshopFixedIP"];
+	        this.workshopIPOperator = source["workshopIPOperator"];
 	        this.workshopMetaEnabled = source["workshopMetaEnabled"];
 	        this.workshopUpdateCheckEnabled = source["workshopUpdateCheckEnabled"];
 	        this.workshopBrowserTarget = source["workshopBrowserTarget"];
@@ -1833,6 +1835,7 @@ export namespace app {
 	export class WorkshopIPSettings {
 	    enabled: boolean;
 	    fixedIP: string;
+	    operator: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new WorkshopIPSettings(source);
@@ -1842,6 +1845,7 @@ export namespace app {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.enabled = source["enabled"];
 	        this.fixedIP = source["fixedIP"];
+	        this.operator = source["operator"];
 	    }
 	}
 	export class WorkshopPreviewItem {
@@ -2965,6 +2969,7 @@ export namespace network {
 	export class IPOption {
 	    ip: string;
 	    category: string;
+	    recommend?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new IPOption(source);
@@ -2974,6 +2979,7 @@ export namespace network {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.ip = source["ip"];
 	        this.category = source["category"];
+	        this.recommend = source["recommend"];
 	    }
 	}
 

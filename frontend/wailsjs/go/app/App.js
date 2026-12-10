@@ -450,6 +450,10 @@ export function RenameVPKFile(arg1, arg2) {
   return window['go']['app']['App']['RenameVPKFile'](arg1, arg2);
 }
 
+export function ReselectWorkshopIP() {
+  return window['go']['app']['App']['ReselectWorkshopIP']();
+}
+
 export function RestartApplication() {
   return window['go']['app']['App']['RestartApplication']();
 }

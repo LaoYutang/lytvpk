@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/netip"
@@ -12,14 +13,15 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-// WorkshopIPSettings is saved as one pair using the existing configuration fields.
+// WorkshopIPSettings is persisted and applied as one configuration update.
 type WorkshopIPSettings struct {
-	Enabled bool   `json:"enabled"`
-	FixedIP string `json:"fixedIP"`
+	Enabled  bool   `json:"enabled"`
+	FixedIP  string `json:"fixedIP"`
+	Operator string `json:"operator"`
 }
 
 type workshopIPSettingsSelector interface {
-	SetFixedIP(string)
+	ApplySettings(enabled bool, fixedIP, operator string)
 	GetBestIP(string) string
 }
 
@@ -40,11 +42,22 @@ func normalizeWorkshopIPSettings(settings WorkshopIPSettings) (WorkshopIPSetting
 		}
 		settings.FixedIP = address.Unmap().String()
 	}
-	return settings, nil
+	operator, err := normalizeWorkshopIPOperator(settings.Operator)
+	settings.Operator = operator
+	return settings, err
+}
+
+func normalizeWorkshopIPOperator(operator string) (string, error) {
+	switch operator = strings.TrimSpace(operator); operator {
+	case "", "电信", "移动", "联通":
+		return operator, nil
+	default:
+		return "", errors.New("请选择电信、移动、联通或不指定运营商")
+	}
 }
 
 func (a *App) workshopIPSettingsLocked() WorkshopIPSettings {
-	return WorkshopIPSettings{Enabled: a.workshopPreferredIP, FixedIP: a.workshopFixedIP}
+	return WorkshopIPSettings{Enabled: a.workshopPreferredIP, FixedIP: a.workshopFixedIP, Operator: a.workshopIPOperator}
 }
 
 func (a *App) GetWorkshopIPSettings() WorkshopIPSettings {
@@ -54,17 +67,39 @@ func (a *App) GetWorkshopIPSettings() WorkshopIPSettings {
 }
 
 func (a *App) SetWorkshopIPSettings(settings WorkshopIPSettings) error {
-	settings, err := normalizeWorkshopIPSettings(settings)
-	if err != nil {
-		return err
-	}
 	return a.saveWorkshopIPSettings(func(WorkshopIPSettings) WorkshopIPSettings {
 		return settings
 	}, workshopIPSelectionOnChange, network.GlobalIPSelector)
 }
 
+func (a *App) ReselectWorkshopIP() error {
+	a.mu.RLock()
+	settings := a.workshopIPSettingsLocked()
+	appCtx := a.ctx
+	a.mu.RUnlock()
+	if !settings.Enabled || settings.FixedIP != "" {
+		return errors.New("请先开启自动优选 IP")
+	}
+
+	ctx := appCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	started := false
+	_, err := network.GlobalIPSelector.RetestBestIP(ctx, func() {
+		if appCtx != nil && appCtx.Err() == nil {
+			started = true
+			runtime.EventsEmit(appCtx, "ip_selection_start", nil)
+		}
+	})
+	if started && appCtx.Err() == nil {
+		runtime.EventsEmit(appCtx, "ip_selection_end", nil)
+	}
+	return err
+}
+
 // The updater runs under both configuration locks so legacy single-field calls
-// cannot restore the other field from a stale, separately captured pair.
+// cannot restore obsolete settings.
 func (a *App) saveWorkshopIPSettings(update func(WorkshopIPSettings) WorkshopIPSettings, policy workshopIPSelectionPolicy, selector workshopIPSettingsSelector) error {
 	a.configWriteMu.Lock()
 	a.mu.Lock()
@@ -78,6 +113,10 @@ func (a *App) saveWorkshopIPSettings(update func(WorkshopIPSettings) WorkshopIPS
 	snapshot := a.snapshotConfigLocked()
 	snapshot.WorkshopPreferredIP = &settings.Enabled
 	snapshot.WorkshopFixedIP = &settings.FixedIP
+	snapshot.WorkshopIPOperator = settings.Operator
+	if snapshot.MigrationVersion < configMigrationVersion {
+		snapshot.MigrationVersion = configMigrationVersion
+	}
 	if err := a.writeConfigFileLocked(snapshot); err != nil {
 		a.mu.Unlock()
 		a.configWriteMu.Unlock()
@@ -85,16 +124,16 @@ func (a *App) saveWorkshopIPSettings(update func(WorkshopIPSettings) WorkshopIPS
 	}
 	a.workshopPreferredIP = settings.Enabled
 	a.workshopFixedIP = settings.FixedIP
-	if previous.FixedIP != settings.FixedIP {
-		// Clearing a fixed IP also clears the selector's automatic result. Keep
-		// that established behavior only for an actual mode/address change.
-		selector.SetFixedIP(settings.FixedIP)
+	a.workshopIPOperator = settings.Operator
+	a.migrationVersion = snapshot.MigrationVersion
+	if previous != settings {
+		selector.ApplySettings(settings.Enabled, settings.FixedIP, settings.Operator)
 	}
 	a.mu.Unlock()
 	a.configWriteMu.Unlock()
 
 	startAuto := settings.Enabled && settings.FixedIP == "" &&
-		policy == workshopIPSelectionOnChange && (!previous.Enabled || previous.FixedIP != settings.FixedIP)
+		policy == workshopIPSelectionOnChange && previous != settings
 	if policy == workshopIPSelectionOnEnable && settings.Enabled {
 		a.startWorkshopIPSelectionWithSelector(selector)
 	} else if startAuto {
