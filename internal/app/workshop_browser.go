@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -49,6 +50,9 @@ const workshopListCoverByteThreshold = 8 << 20
 
 type steamWorkshopListItem struct {
 	WorkshopPreviewItem
+	Views           *int            `json:"views"`
+	Subscriptions   *int            `json:"subscriptions"`
+	Favorited       *int            `json:"favorited"`
 	PreviewFileSize json.RawMessage `json:"preview_file_size"`
 }
 
@@ -112,9 +116,33 @@ type WorkshopItemDetail struct {
 	RequiredItems []WorkshopPreviewItem `json:"required_items"`
 }
 
+// Steam's authorization metadata stays in the internal response.
+type steamWorkshopDetail struct {
+	WorkshopItemDetail
+	Result        json.RawMessage `json:"result"`
+	ConsumerAppID json.RawMessage `json:"consumer_app_id"`
+	Visibility    json.RawMessage `json:"visibility"`
+	Banned        json.RawMessage `json:"banned"`
+}
+
+var errWorkshopItemNotFound = errors.New("item not found")
+
+type workshopHTTPError struct {
+	status     int
+	retryAfter string
+	cause      error
+}
+
+func (e *workshopHTTPError) Error() string { return e.cause.Error() }
+func (e *workshopHTTPError) Unwrap() error { return e.cause }
+
+func workshopStatusError(operation apiOperation, status int, retryAfter string) error {
+	return &workshopHTTPError{status: status, retryAfter: retryAfter, cause: network.NewAPIStatusError(operation.line, status, retryAfter)}
+}
+
 type SteamDetailResponse struct {
 	Response struct {
-		PublishedFileDetails []WorkshopItemDetail `json:"publishedfiledetails"`
+		PublishedFileDetails []steamWorkshopDetail `json:"publishedfiledetails"`
 	} `json:"response"`
 }
 
@@ -177,13 +205,47 @@ func (a *App) FetchWorkshopList(opts WorkshopQueryOptions) (WorkshopListResult, 
 }
 
 func (a *App) fetchWorkshopListWithOperation(operation apiOperation, opts WorkshopQueryOptions) (WorkshopListResult, error) {
+	rows, err := a.fetchWorkshopListRawWithOperation(operation, opts)
+	if err != nil {
+		return WorkshopListResult{}, err
+	}
+	result := WorkshopListResult{Total: rows.Response.Total}
+	if rows.Response.PublishedFileDetails != nil {
+		result.Items = make([]WorkshopPreviewItem, len(rows.Response.PublishedFileDetails))
+	}
+	preferredIP := a.GetWorkshopPreferredIP()
+	for i, row := range rows.Response.PublishedFileDetails {
+		item := row.WorkshopPreviewItem
+		if row.Views != nil {
+			item.Views = *row.Views
+		}
+		if row.Subscriptions != nil {
+			item.Subscriptions = *row.Subscriptions
+		}
+		if row.Favorited != nil {
+			item.Favorited = *row.Favorited
+		}
+		item.ThumbnailLimited = workshopPreviewFileSize(row.PreviewFileSize) > workshopListCoverByteThreshold
+		item.ThumbnailURL = ""
+		if item.ThumbnailLimited && a.proxyServer != nil {
+			item.ThumbnailURL = a.proxyServer.WorkshopThumbnailURL(item.PreviewUrl, preferredIP)
+		}
+		if preferredIP {
+			item.PreviewUrl = a.processWorkshopImage(item.PreviewUrl)
+		}
+		result.Items[i] = item
+	}
+	return result, nil
+}
+
+func (a *App) fetchWorkshopListRawWithOperation(operation apiOperation, opts WorkshopQueryOptions) (*SteamMsgResponse, error) {
 	// 1. 检查缓存
 	// 使用 opts 的 JSON 字符串作为 Key
 	ctxKeyBytes, _ := json.Marshal(opts)
 	cacheKey := operation.cachePrefix() + "list:" + string(ctxKeyBytes)
 
 	if val, ok := getWorkshopCache(cacheKey); ok {
-		if res, ok := val.(WorkshopListResult); ok {
+		if res, ok := val.(*SteamMsgResponse); ok {
 			fmt.Println("[Workshop] Hit Cache for List")
 			return res, nil
 		}
@@ -205,54 +267,23 @@ func (a *App) fetchWorkshopListWithOperation(operation apiOperation, opts Worksh
 		req.SetQueryParam("filetype", opts.FileType)
 	}
 
-	// Log request for debugging
-	fmt.Printf("[Workshop] Fetching List: Page=%d, Q=%s, Sort=%s, FileType=%s\n", opts.Page, opts.SearchText, opts.Sort, opts.FileType)
-
 	resp, err := req.Get(operation.endpoints.WorkshopBaseURL + "/list")
 
 	if err != nil {
 		if a.ctx != nil {
 			runtime.LogErrorf(a.ctx, "Failed to fetch workshop list: %v", err)
 		}
-		return WorkshopListResult{}, network.NewAPIRequestError(operation.line, err)
+		return nil, network.NewAPIRequestError(operation.line, err)
 	}
 
 	if resp.StatusCode() != http.StatusOK {
-		return WorkshopListResult{}, network.NewAPIStatusError(operation.line, resp.StatusCode(), resp.Header().Get("Retry-After"))
+		return nil, workshopStatusError(operation, resp.StatusCode(), resp.Header().Get("Retry-After"))
 	}
 
 	result := resp.Result().(*SteamMsgResponse)
 
-	// Log first item ID for debugging duplication issues
-	if len(result.Response.PublishedFileDetails) > 0 {
-		fmt.Printf("[Workshop] Got %d items. First ID: %s\n", len(result.Response.PublishedFileDetails), result.Response.PublishedFileDetails[0].PublishedFileId)
-	} else {
-		fmt.Println("[Workshop] Got 0 items")
-	}
-
-	rows := result.Response.PublishedFileDetails
-	finalResult := WorkshopListResult{Total: result.Response.Total}
-	if rows != nil {
-		finalResult.Items = make([]WorkshopPreviewItem, len(rows))
-	}
-	preferredIP := a.GetWorkshopPreferredIP()
-	for i, row := range rows {
-		item := row.WorkshopPreviewItem
-		item.ThumbnailLimited = workshopPreviewFileSize(row.PreviewFileSize) > workshopListCoverByteThreshold
-		item.ThumbnailURL = ""
-		if item.ThumbnailLimited && a.proxyServer != nil {
-			item.ThumbnailURL = a.proxyServer.WorkshopThumbnailURL(item.PreviewUrl, preferredIP)
-		}
-		if preferredIP {
-			item.PreviewUrl = a.processWorkshopImage(item.PreviewUrl)
-		}
-		finalResult.Items[i] = item
-	}
-
-	// 写入缓存
-	a.cacheWorkshopAPIResult(operation, cacheKey, finalResult)
-
-	return finalResult, nil
+	a.cacheWorkshopAPIResult(operation, cacheKey, result)
+	return result, nil
 }
 
 // FetchWorkshopDetail 获取单个MOD详情（详情页需要图集，走完整模式）
@@ -273,13 +304,18 @@ func (a *App) fetchWorkshopDetailRaw(id string, forceRefresh bool, withPreviews 
 }
 
 func (a *App) fetchWorkshopDetailRawWithOperation(operation apiOperation, id string, forceRefresh bool, withPreviews bool) (WorkshopItemDetail, error) {
+	source, err := a.fetchWorkshopDetailSourceWithOperation(operation, id, forceRefresh, withPreviews)
+	return source.WorkshopItemDetail, err
+}
+
+func (a *App) fetchWorkshopDetailSourceWithOperation(operation apiOperation, id string, forceRefresh bool, withPreviews bool) (steamWorkshopDetail, error) {
 	cacheKey := operation.cachePrefix() + "detail:raw:" + id
 	if withPreviews {
 		cacheKey = operation.cachePrefix() + "detail:raw:previews:" + id
 	}
 	if !forceRefresh {
 		if val, ok := getWorkshopCache(cacheKey); ok {
-			if res, ok := val.(WorkshopItemDetail); ok {
+			if res, ok := val.(steamWorkshopDetail); ok {
 				fmt.Println("[Workshop] Hit Cache for Detail:", id)
 				return res, nil
 			}
@@ -299,16 +335,16 @@ func (a *App) fetchWorkshopDetailRawWithOperation(operation apiOperation, id str
 
 	resp, err := req.Get(operation.endpoints.WorkshopBaseURL + "/detail")
 	if err != nil {
-		return WorkshopItemDetail{}, network.NewAPIRequestError(operation.line, err)
+		return steamWorkshopDetail{}, network.NewAPIRequestError(operation.line, err)
 	}
 
 	if resp.StatusCode() != http.StatusOK {
-		return WorkshopItemDetail{}, network.NewAPIStatusError(operation.line, resp.StatusCode(), resp.Header().Get("Retry-After"))
+		return steamWorkshopDetail{}, workshopStatusError(operation, resp.StatusCode(), resp.Header().Get("Retry-After"))
 	}
 
 	result := resp.Result().(*SteamDetailResponse)
 	if len(result.Response.PublishedFileDetails) == 0 {
-		return WorkshopItemDetail{}, fmt.Errorf("item not found")
+		return steamWorkshopDetail{}, errWorkshopItemNotFound
 	}
 
 	item := result.Response.PublishedFileDetails[0]

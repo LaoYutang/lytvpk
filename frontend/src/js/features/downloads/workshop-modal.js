@@ -187,7 +187,11 @@ export function openWorkshopModal() {
 
 export function openWorkshopParse(input, { autoParse = true } = {}) {
   cancelDownloadFeedback();
-  invalidateWorkshopParse();
+  if (autoParse) {
+    invalidateWorkshopParse();
+  } else {
+    resetWorkshopParseState();
+  }
   openWorkshopModal();
   document.getElementById("workshop-url").value = String(input ?? "");
   if (autoParse) {

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	configMigrationVersion       = 7
+	configMigrationVersion       = 9
 	localStorageMigrationVersion = 2
 )
 
@@ -145,6 +145,9 @@ func (a *App) loadConfig() {
 	a.ignoredVersion = config.IgnoredVersion
 	a.lastUpdateCheckTime = config.LastUpdateCheckTime
 	a.snapshotDirectory = strings.TrimSpace(config.SnapshotDirectory)
+	// Older settings may omit the port, the MCP switches, or both.
+	a.mcpSettings = config.MCPSettings.withDefaultPort()
+	a.mcpTokenDigest = normalizeMCPTokenDigest(config.MCPTokenDigest)
 	if config.WindowState != nil && config.WindowState.Width > 0 && config.WindowState.Height > 0 {
 		a.windowState = *config.WindowState
 	}
@@ -227,6 +230,8 @@ func (a *App) snapshotConfigLocked() ConfigFile {
 		LastUpdateCheckTime:            a.lastUpdateCheckTime,
 		WindowState:                    windowState,
 		SnapshotDirectory:              a.snapshotDirectory,
+		MCPSettings:                    a.mcpSettings.withDefaultPort(),
+		MCPTokenDigest:                 a.mcpTokenDigest,
 		MigrationVersion:               a.migrationVersion,
 	}
 }
@@ -246,6 +251,8 @@ func (a *App) writeConfigFile(config ConfigFile) error {
 	config.WorkshopPreferredIP = &preferredIP
 	config.WorkshopFixedIP = &fixedIP
 	config.WorkshopIPOperator = a.workshopIPOperator
+	config.MCPSettings = a.mcpSettings.withDefaultPort()
+	config.MCPTokenDigest = a.mcpTokenDigest
 	if config.MigrationVersion < a.migrationVersion {
 		config.MigrationVersion = a.migrationVersion
 	}
@@ -288,7 +295,9 @@ func (a *App) GetConfigMigrationVersion() int {
 }
 
 func (a *App) GetAppConfig() ConfigFile {
-	return a.snapshotConfig()
+	config := a.snapshotConfig()
+	config.MCPTokenDigest = ""
+	return config
 }
 
 func (a *App) SaveAppConfig(config ConfigFile) error {
