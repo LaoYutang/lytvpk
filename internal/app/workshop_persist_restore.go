@@ -35,6 +35,10 @@ func (a *App) loadDownloadTasks() error {
 		if root != "" {
 			task.rootDir = root
 		}
+		task.policy = record.Policy
+		if task.policy != "" && task.policy != mcpWorkshopAllowReplace {
+			task.policy = mcpWorkshopNoReplace
+		}
 		task.cancelFunc = nil
 		task.transfer = nil
 		task.Speed = ""

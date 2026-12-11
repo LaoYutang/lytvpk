@@ -200,8 +200,7 @@ type workshopMCPTools struct {
 	imagePages workshopMCPReferences[workshopMCPImagePage]
 }
 
-func (a *App) registerWorkshopMCPTools(s *mcp.Server) {
-	h := &workshopMCPTools{app: a}
+func (h *workshopMCPTools) register(s *mcp.Server) {
 	open := true
 	closed := false
 	annotations := mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &open}

@@ -29,6 +29,7 @@ type persistedDownloadTransfer struct {
 type persistedDownloadTask struct {
 	Task     DownloadTask               `json:"task"`
 	RootDir  string                     `json:"root_dir"`
+	Policy   workshopDownloadPolicy     `json:"workshop_download_policy,omitempty"`
 	Transfer *persistedDownloadTransfer `json:"transfer,omitempty"`
 }
 

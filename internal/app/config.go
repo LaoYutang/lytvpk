@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	configMigrationVersion       = 9
+	configMigrationVersion       = 10
 	localStorageMigrationVersion = 2
 )
 
@@ -145,7 +145,7 @@ func (a *App) loadConfig() {
 	a.ignoredVersion = config.IgnoredVersion
 	a.lastUpdateCheckTime = config.LastUpdateCheckTime
 	a.snapshotDirectory = strings.TrimSpace(config.SnapshotDirectory)
-	// Older settings may omit the port, the MCP switches, or both.
+	// Missing switches in older settings, including MOD download, default to false.
 	a.mcpSettings = config.MCPSettings.withDefaultPort()
 	a.mcpTokenDigest = normalizeMCPTokenDigest(config.MCPTokenDigest)
 	if config.WindowState != nil && config.WindowState.Width > 0 && config.WindowState.Height > 0 {

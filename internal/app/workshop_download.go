@@ -1,18 +1,11 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
-	"io"
 	"log"
 	"mime"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,36 +13,74 @@ import (
 	"time"
 
 	"vpk-manager/internal/network"
+
+	"github.com/panjf2000/ants/v2"
 )
 
 var downloadTaskSequence atomic.Uint64
 
 func (a *App) StartDownloadTask(details WorkshopFileDetails, useOptimizedIP bool) string {
-	taskID := fmt.Sprintf("%d-%d", time.Now().UnixNano(), downloadTaskSequence.Add(1))
+	ctx, cancel := context.WithCancel(context.Background())
+	task := newDownloadTask(details, a.GetRootDirectory(), useOptimizedIP, cancel)
+	taskID := task.ID
 
-	totalSize := parseFileSize(details.FileSize)
-
-	// Clean filename
-	filename := cleanFilename(details.Filename)
-
-	// If it's a workshop download (not direct), use the ID as filename
-	if !strings.HasPrefix(details.PublishedFileId, "direct-") {
-		ext := filepath.Ext(filename)
-		filename = fmt.Sprintf("%s%s", details.PublishedFileId, ext)
+	a.downloadExitMu.Lock()
+	exitBlocked := a.downloadExitRequested
+	if exitBlocked {
+		cancel()
+		task.Status = "failed"
+		task.Error = "程序正在退出，无法开始新下载"
+	} else if existing := activeWorkshopDownloadID(task.rootDir, task.WorkshopID, true); existing != "" {
+		a.downloadExitMu.Unlock()
+		cancel()
+		return existing
+	}
+	taskManager.mu.Lock()
+	taskManager.tasks[taskID] = task
+	taskManager.mu.Unlock()
+	if exitBlocked {
+		a.downloadExitMu.Unlock()
+		a.emitDownloadTaskEvent("task_updated", task)
+		return taskID
 	}
 
-	// If it's a direct download, use the cleaned filename as title
+	// An MCP enqueue can reuse this task only after its save has succeeded.
+	err := a.persistDownloadTasksNow()
+	if err != nil {
+		log.Printf("保存下载任务记录失败: %v", err)
+		cancel()
+		taskManager.mu.Lock()
+		task.Status = "failed"
+		task.Error = "无法保存下载任务记录: " + err.Error()
+		taskManager.mu.Unlock()
+	}
+	a.downloadExitMu.Unlock()
+
+	if err != nil {
+		a.emitDownloadTaskEvent("task_updated", task)
+	} else {
+		a.startDownloadWorker(ctx, task)
+	}
+	return taskID
+}
+
+func workshopDownloadFilename(details WorkshopFileDetails) string {
+	filename := cleanFilename(details.Filename)
+	if strings.HasPrefix(details.PublishedFileId, "direct-") {
+		return filename
+	}
+	return details.PublishedFileId + filepath.Ext(filename)
+}
+
+func newDownloadTask(details WorkshopFileDetails, rootDir string, useOptimizedIP bool, cancel context.CancelFunc) *DownloadTask {
+	filename := workshopDownloadFilename(details)
 	title := details.Title
 	if strings.HasPrefix(details.PublishedFileId, "direct-") {
 		title = filename
 	}
 
-	// Create cancellable context
-	ctx, cancel := context.WithCancel(context.Background())
-	rootDir := a.GetRootDirectory()
-
-	task := &DownloadTask{
-		ID:             taskID,
+	return &DownloadTask{
+		ID:             fmt.Sprintf("%d-%d", time.Now().UnixNano(), downloadTaskSequence.Add(1)),
 		WorkshopID:     details.PublishedFileId,
 		Title:          title,
 		Filename:       filename,
@@ -58,42 +89,27 @@ func (a *App) StartDownloadTask(details WorkshopFileDetails, useOptimizedIP bool
 		Description:    details.Description,
 		UseOptimizedIP: useOptimizedIP,
 		Status:         "pending",
-		Progress:       0,
-		TotalSize:      totalSize,
+		TotalSize:      parseFileSize(details.FileSize),
 		CreatedAt:      time.Now().Format("2006-01-02 15:04:05"),
 		cancelFunc:     cancel,
 		rootDir:        rootDir,
 	}
+}
 
-	a.downloadExitMu.Lock()
-	exitBlocked := a.downloadExitRequested
-	if exitBlocked {
-		cancel()
-		task.Status = "failed"
-		task.Error = "程序正在退出，无法开始新下载"
-	}
-	taskManager.mu.Lock()
-	taskManager.tasks[taskID] = task
-	taskManager.mu.Unlock()
-	a.downloadExitMu.Unlock()
-	if exitBlocked {
-		a.emitDownloadTaskEvent("task_updated", task)
-		return taskID
-	}
-	if err := a.persistDownloadTasksNow(); err != nil {
-		log.Printf("保存下载任务记录失败: %v", err)
-		cancel()
+func (a *App) startDownloadWorker(ctx context.Context, task *DownloadTask) {
+	if err := ants.Submit(func() { a.processDownloadTask(ctx, task, task.FileUrl) }); err != nil {
+		log.Printf("启动下载任务失败: %v", err)
 		taskManager.mu.Lock()
-		task.Status = "failed"
-		task.Error = "无法保存下载任务记录: " + err.Error()
+		if task.Status == "pending" {
+			task.Status = "failing"
+			task.Error = "无法启动下载任务"
+		}
+		if task.cancelFunc != nil {
+			task.cancelFunc()
+		}
 		taskManager.mu.Unlock()
-		a.emitDownloadTaskEvent("task_updated", task)
-		return taskID
+		a.finishDownloadRun(task)
 	}
-
-	go a.processDownloadTask(ctx, task, details.FileUrl)
-
-	return taskID
 }
 
 func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downloadUrl string) {
@@ -134,6 +150,10 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 		updateStatus("failed", "Download URL is empty")
 		return
 	}
+	if task.policy != "" && !isWorkshopMCPDownloadURL(downloadUrl) {
+		updateStatus("failed", errMCPWorkshopDownloadURL.Error())
+		return
+	}
 
 	// IP Optimization
 	var bestIP string
@@ -168,7 +188,7 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 	// First, try to get file size via HEAD request for chunked download decision
 	totalSize := task.TotalSize
 	if totalSize == 0 {
-		totalSize = a.getFileSize(ctx, downloadUrl, bestIP)
+		totalSize = a.getFileSize(ctx, downloadUrl, bestIP, task.policy != "")
 		if totalSize > 0 {
 			taskManager.mu.Lock()
 			task.TotalSize = totalSize
@@ -237,8 +257,8 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 				a.emitDownloadTaskEvent("task_updated", task)
 			}
 
-			if err := os.Rename(finalPath, targetPath); err != nil {
-				updateStatus("failed", "Rename failed: "+err.Error())
+			if err := a.installDownloadedWorkshopFile(task, downloadRoot, finalPath, targetPath); err != nil {
+				updateStatus("failed", workshopDownloadInstallError(err))
 				return
 			}
 			taskManager.mu.Lock()
@@ -251,20 +271,7 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 			// Auto extract for archives
 			a.handleArchiveExtraction(task, targetPath, downloadRoot, updateStatus)
 
-			// Save meta file
-			if a.workshopMetaEnabled {
-				metaDetails := WorkshopFileDetails{
-					PublishedFileId: task.WorkshopID,
-					Title:           task.Title,
-					PreviewUrl:      task.PreviewUrl,
-					FileUrl:         task.FileUrl,
-					Description:     task.Description,
-				}
-				SaveWorkshopMeta(targetPath, metaDetails)
-			}
-
-			// 替换同workshopId的旧mod
-			targetPath = a.replaceExistingMod(targetPath, task.WorkshopID, downloadRoot)
+			targetPath = a.finishWorkshopDownloadInstall(task, targetPath, downloadRoot)
 			setDownloadTaskFilePath(task, targetPath)
 
 			updateStatus("completed", "")
@@ -331,8 +338,8 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 	}
 
 	// Rename to final
-	if err := os.Rename(tempPath, targetPath); err != nil {
-		updateStatus("failed", "Rename failed: "+err.Error())
+	if err := a.installDownloadedWorkshopFile(task, downloadRoot, tempPath, targetPath); err != nil {
+		updateStatus("failed", workshopDownloadInstallError(err))
 		return
 	}
 	taskManager.mu.Lock()
@@ -340,67 +347,9 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 	taskManager.mu.Unlock()
 
 	// 尝试下载预览图作为同名文件
-	if task.PreviewUrl != "" {
-		// 同步下载图片，确保任务完成时图片已就绪
-		// 设置较短的超时，避免长时间阻塞
-		func(url, vpkPath string) {
-			client := &http.Client{
-				Timeout: 10 * time.Second,
-			}
-			resp, err := client.Get(url)
-			if err != nil {
-				return
-			}
-			defer resp.Body.Close()
+	a.downloadPreviewImage(task, targetPath)
+	targetPath = a.finishWorkshopDownloadInstall(task, targetPath, downloadRoot)
 
-			data, err := io.ReadAll(resp.Body)
-			if err != nil {
-				return
-			}
-
-			// 根据实际内容格式确定扩展名
-			imgExt := ".jpg"
-			_, format, err := image.DecodeConfig(bytes.NewReader(data))
-			if err == nil {
-				switch format {
-				case "png":
-					imgExt = ".png"
-				case "gif":
-					imgExt = ".gif"
-				case "jpeg":
-					imgExt = ".jpg"
-				}
-			}
-
-			vpkExt := filepath.Ext(vpkPath)
-			imgPath := strings.TrimSuffix(vpkPath, vpkExt) + imgExt
-
-			out, err := os.Create(imgPath)
-			if err != nil {
-				return
-			}
-			defer out.Close()
-
-			out.Write(data)
-		}(task.PreviewUrl, targetPath)
-	}
-
-	// Save meta file
-	if a.workshopMetaEnabled {
-		metaDetails := WorkshopFileDetails{
-			PublishedFileId: task.WorkshopID,
-			Title:           task.Title,
-			PreviewUrl:      task.PreviewUrl,
-			FileUrl:         task.FileUrl,
-			Description:     task.Description,
-		}
-		SaveWorkshopMeta(targetPath, metaDetails)
-	}
-
-	// 替换名workshopId的旧mod
-	targetPath = a.replaceExistingMod(targetPath, task.WorkshopID, downloadRoot)
-
-	// 如果是直连下载且是压缩文件，自动解压
 	ext := strings.ToLower(filepath.Ext(targetPath))
 	if strings.HasPrefix(task.WorkshopID, "direct-") && (ext == ".zip" || ext == ".rar" || ext == ".7z") {
 		updateStatus("downloading", "正在解压...")
@@ -422,36 +371,50 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 	updateStatus("completed", "")
 }
 
-// replaceExistingMod 下载完成后，查找同workshopId的旧mod并替换
-// 将新文件移动到旧mod所在目录，删才旧文件及其关联文件
-func (a *App) replaceExistingMod(newFilePath string, workshopID string, downloadRoot string) string {
-	if workshopID == "" || strings.HasPrefix(workshopID, "direct-") {
-		return newFilePath
+func (a *App) finishWorkshopDownloadInstall(task *DownloadTask, targetPath, downloadRoot string) string {
+	if a.GetWorkshopMetaEnabled() {
+		details := WorkshopFileDetails{
+			PublishedFileId: task.WorkshopID,
+			Title:           task.Title,
+			PreviewUrl:      task.PreviewUrl,
+			FileUrl:         task.FileUrl,
+			Description:     task.Description,
+		}
+		saveWorkshopMeta(targetPath, details, task.policy != mcpWorkshopNoReplace)
+	}
+	if task.policy == mcpWorkshopNoReplace {
+		return targetPath
+	}
+	return a.replaceExistingMod(targetPath, task.WorkshopID, downloadRoot)
+}
+
+func (a *App) findExistingWorkshopModLocked(newFilePath, workshopID, downloadRoot string) (oldFilePath, oldLocation string) {
+	if !a.workshopMetaEnabled || workshopID == "" || strings.HasPrefix(workshopID, "direct-") {
+		return "", ""
 	}
 
-	var oldFilePath string
-	var oldLocation string
-
-	// The shared WorkshopID now also identifies filename/URL-only installs.
 	// Keep automatic replacement limited to the original meta-backed scope.
-	a.mu.RLock()
-	if !a.workshopMetaEnabled {
-		a.mu.RUnlock()
-		return newFilePath
-	}
 	a.vpkCache.Range(func(key, value interface{}) bool {
 		cache := value.(*VPKFileCache)
 		if cache.MetaWorkshopID != workshopID {
 			return true
 		}
-		rel, relErr := filepath.Rel(downloadRoot, cache.File.Path)
-		if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && cache.File.WorkshopID == workshopID && cache.File.Path != newFilePath {
+		rel, err := filepath.Rel(downloadRoot, cache.File.Path)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && cache.File.WorkshopID == workshopID && cache.File.Path != newFilePath {
 			oldFilePath = cache.File.Path
 			oldLocation = cache.File.Location
 			return false
 		}
 		return true
 	})
+	return oldFilePath, oldLocation
+}
+
+// replaceExistingMod 下载完成后，查找同workshopId的旧mod并替换
+// 将新文件移动到旧mod所在目录，删才旧文件及其关联文件
+func (a *App) replaceExistingMod(newFilePath string, workshopID string, downloadRoot string) string {
+	a.mu.RLock()
+	oldFilePath, oldLocation := a.findExistingWorkshopModLocked(newFilePath, workshopID, downloadRoot)
 	a.mu.RUnlock()
 
 	if oldFilePath == "" {

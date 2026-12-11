@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,9 +38,17 @@ func newMCPTestServer(t *testing.T, tool mcp.ToolHandler) (*App, http.Handler) {
 		mcpTokenDigest: mcpDigest(mcpTestToken),
 		mcpRuntime:     running,
 	}
-	handler := newMCPHandler(func(s *mcp.Server) {
-		s.AddTool(&mcp.Tool{Name: "workshop_probe", InputSchema: map[string]any{"type": "object"}}, tool)
-	})
+	registerWorkshop := (&workshopMCPTools{app: app}).register
+	registerDownload := app.registerWorkshopDownloadMCPTools
+	if tool != nil {
+		registerWorkshop = func(s *mcp.Server) {
+			s.AddTool(&mcp.Tool{Name: "workshop_probe", InputSchema: map[string]any{"type": "object"}}, tool)
+		}
+		registerDownload = func(s *mcp.Server) {
+			s.AddTool(&mcp.Tool{Name: mcpWorkshopGetDownloadStatusTool, InputSchema: map[string]any{"type": "object"}}, tool)
+		}
+	}
+	handler := newMCPHandler(registerWorkshop, registerDownload)
 	return app, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		app.serveMCP(w, req, running, handler)
 	})
@@ -51,6 +61,113 @@ func newMCPTestRequest(body string) *http.Request {
 	req.Header.Set("Mcp-Protocol-Version", "2025-11-25")
 	req.Header.Set("Authorization", "Bearer "+mcpTestToken)
 	return req
+}
+
+func TestMCPHTTPToolPermissionMatrix(t *testing.T) {
+	app, handler := newMCPTestServer(t, nil)
+	workshopTools := []string{"workshop_get_images", "workshop_get_item", "workshop_list_filters", "workshop_search"}
+	downloadTools := []string{"workshop_enqueue_downloads", "workshop_get_download_status", "workshop_resolve"}
+	for _, tc := range []struct {
+		name        string
+		workshop    bool
+		modDownload bool
+	}{
+		{name: "default"},
+		{name: "workshop only", workshop: true},
+		{name: "download only", modDownload: true},
+		{name: "both", workshop: true, modDownload: true},
+		{name: "download revoked", workshop: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := MCPSettings{Enabled: true, WorkshopAccess: tc.workshop, ModDownloadAccess: tc.modDownload}
+			if _, err := app.SetMCPSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			var expected []string
+			if tc.workshop {
+				expected = append(expected, workshopTools...)
+			}
+			if tc.modDownload {
+				expected = append(expected, downloadTools...)
+			}
+			slices.Sort(expected)
+			list := httptest.NewRecorder()
+			handler.ServeHTTP(list, newMCPTestRequest(mcpTestList))
+			var listed struct {
+				Result mcp.ListToolsResult
+			}
+			if err := json.Unmarshal(list.Body.Bytes(), &listed); err != nil || list.Code != http.StatusOK {
+				t.Fatalf("list returned HTTP %d: %s (%v)", list.Code, list.Body.String(), err)
+			}
+			var names []string
+			for _, tool := range listed.Result.Tools {
+				names = append(names, tool.Name)
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, expected) {
+				t.Errorf("listed tools = %v, want %v", names, expected)
+			}
+
+			// An invalid argument shape exercises lookup and schema validation without running tools.
+			for _, name := range append(slices.Clone(workshopTools), downloadTools...) {
+				request := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":%q,"arguments":42}}`, name)
+				call := httptest.NewRecorder()
+				handler.ServeHTTP(call, newMCPTestRequest(request))
+				unknown := strings.Contains(call.Body.String(), "unknown tool")
+				if call.Code != http.StatusOK || unknown == slices.Contains(expected, name) {
+					t.Errorf("%s returned HTTP %d: %s", name, call.Code, call.Body.String())
+				}
+			}
+		})
+	}
+}
+
+func TestMCPModDownloadClientKeyTracksAccess(t *testing.T) {
+	var key string
+	app, handler := newMCPTestServer(t, func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		key = mcpModDownloadClientKey(ctx)
+		return &mcp.CallToolResult{}, nil
+	})
+	apply := func(workshop, download bool) {
+		t.Helper()
+		if _, err := app.SetMCPSettings(MCPSettings{Enabled: true, WorkshopAccess: workshop, ModDownloadAccess: download}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binding := func(token string) string {
+		t.Helper()
+		key = ""
+		request := newMCPTestRequest(strings.Replace(mcpTestCall, "workshop_probe", mcpWorkshopGetDownloadStatusTool, 1))
+		request.Header.Set("Authorization", "Bearer "+token)
+		handler.ServeHTTP(httptest.NewRecorder(), request)
+		return key
+	}
+	apply(false, true)
+	initial := binding(mcpTestToken)
+	if initial == "" || binding(mcpTestToken) != initial {
+		t.Fatal("missing or unstable MOD-download reference binding")
+	}
+	apply(true, true)
+	if binding(mcpTestToken) != initial {
+		t.Fatal("workshop access toggle changed the MOD-download reference binding")
+	}
+	apply(true, false)
+	if binding(mcpTestToken) != "" {
+		t.Fatal("revoked permission supplied a binding")
+	}
+	apply(true, true)
+	granted := binding(mcpTestToken)
+	if granted == "" || granted == initial {
+		t.Fatal("granting permission again restored its old binding")
+	}
+	rotatedToken, err := app.RotateMCPToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated := binding(rotatedToken)
+	if rotated == "" || rotated == granted || binding(mcpTestToken) != "" {
+		t.Fatal("token rotation did not change the MOD-download reference binding")
+	}
 }
 
 func TestMCPHTTPAuthorizationAndWorkshopAccess(t *testing.T) {
@@ -111,39 +228,65 @@ func TestMCPHTTPAuthorizationAndWorkshopAccess(t *testing.T) {
 }
 
 func TestMCPRevocationCancelsOldProtocolCall(t *testing.T) {
-	started := make(chan struct{})
-	canceled := make(chan struct{})
-	app, handler := newMCPTestServer(t, func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		close(started)
-		<-ctx.Done()
-		close(canceled)
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "late result"}}}, nil
-	})
-	if _, err := app.SetMCPSettings(MCPSettings{Enabled: true, WorkshopAccess: true}); err != nil {
-		t.Fatal(err)
-	}
-	response := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		handler.ServeHTTP(response, newMCPTestRequest(mcpTestCall))
-	}()
-	wait := func(ch <-chan struct{}, message string) {
-		t.Helper()
-		select {
-		case <-ch:
-		case <-time.After(3 * time.Second):
-			t.Fatal(message)
-		}
-	}
-	wait(started, "MCP handler did not start")
-	if _, err := app.SetMCPSettings(MCPSettings{Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	wait(canceled, "revocation did not cancel the SDK tool context")
-	wait(done, "revocation did not release the HTTP request")
-	if response.Code != http.StatusForbidden || strings.Contains(response.Body.String(), "late result") {
-		t.Fatalf("late result was not suppressed, HTTP %d: %s", response.Code, response.Body.String())
+	for _, tc := range []struct {
+		name         string
+		tool         string
+		workshopOnly bool
+		expectedCode int
+	}{
+		{"workshop revoked", "workshop_probe", false, http.StatusForbidden},
+		{"download revoked", mcpWorkshopGetDownloadStatusTool, true, http.StatusForbidden},
+		{"workshop unaffected", "workshop_probe", true, http.StatusOK},
+		{"download unaffected", mcpWorkshopGetDownloadStatusTool, false, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{})
+			proceed := make(chan struct{})
+			canceled := make(chan struct{}, 1)
+			app, handler := newMCPTestServer(t, func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				close(started)
+				select {
+				case <-ctx.Done():
+					canceled <- struct{}{}
+				case <-proceed:
+				}
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "tool result"}}}, nil
+			})
+			settings := MCPSettings{Enabled: true, WorkshopAccess: true, ModDownloadAccess: true}
+			if _, err := app.SetMCPSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			request := newMCPTestRequest(strings.Replace(mcpTestCall, "workshop_probe", tc.tool, 1))
+			request.Header.Set("Mcp-Protocol-Version", "2025-03-26")
+			response := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				handler.ServeHTTP(response, request)
+			}()
+			wait := func(ch <-chan struct{}, message string) {
+				t.Helper()
+				select {
+				case <-ch:
+				case <-time.After(3 * time.Second):
+					t.Fatal(message)
+				}
+			}
+			wait(started, "MCP handler did not start")
+			settings.WorkshopAccess = tc.workshopOnly
+			settings.ModDownloadAccess = !tc.workshopOnly
+			if _, err := app.SetMCPSettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			if tc.expectedCode == http.StatusForbidden {
+				wait(canceled, "revocation did not cancel the SDK tool context")
+			}
+			close(proceed)
+			wait(done, "MCP HTTP request did not finish")
+			if response.Code != tc.expectedCode || strings.Contains(response.Body.String(), "tool result") != (tc.expectedCode == http.StatusOK) {
+				t.Fatalf("got HTTP %d, want %d: %s", response.Code, tc.expectedCode, response.Body.String())
+			}
+		})
 	}
 }
 
@@ -151,10 +294,10 @@ func TestMCPSettingsPersistOnlyTokenDigest(t *testing.T) {
 	replaceWorkshopIPSelectorForTest(t)
 	dir := t.TempDir()
 	app := &App{configDir: dir}
-	if status := app.GetMCPStatus(); status.Running || status.Settings.Enabled || status.Settings.WorkshopAccess || status.HasToken || status.Settings.Port != mcpDefaultPort {
+	if status := app.GetMCPStatus(); status.Running || status.Settings.Enabled || status.Settings.WorkshopAccess || status.Settings.ModDownloadAccess || status.HasToken || status.Settings.Port != mcpDefaultPort {
 		t.Fatalf("unexpected default status: %+v", status)
 	}
-	if _, err := app.SetMCPSettings(MCPSettings{WorkshopAccess: true}); err != nil {
+	if _, err := app.SetMCPSettings(MCPSettings{ModDownloadAccess: true}); err != nil {
 		t.Fatal(err)
 	}
 	token, err := app.RotateMCPToken()
@@ -173,7 +316,7 @@ func TestMCPSettingsPersistOnlyTokenDigest(t *testing.T) {
 	}
 	reloaded := &App{configDir: dir}
 	reloaded.loadConfig()
-	if status := reloaded.GetMCPStatus(); !status.Settings.WorkshopAccess || !status.HasToken || status.Settings.Enabled {
+	if status := reloaded.GetMCPStatus(); status.Settings.WorkshopAccess || !status.Settings.ModDownloadAccess || !status.HasToken || status.Settings.Enabled {
 		t.Fatalf("unexpected reloaded status: %+v", status)
 	}
 	replacement, err := reloaded.RotateMCPToken()
@@ -212,7 +355,7 @@ func TestMCPSettingsMigrateMissingPort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(data, &config); err != nil || config.MigrationVersion != 9 || config.MCPSettings != expected {
+	if err := json.Unmarshal(data, &config); err != nil || config.MigrationVersion != configMigrationVersion || config.MCPSettings != expected {
 		t.Fatalf("V8 MCP settings not migrated: version=%d settings=%+v err=%v", config.MigrationVersion, config.MCPSettings, err)
 	}
 }
