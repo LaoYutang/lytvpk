@@ -10,6 +10,7 @@
   --sp-accent-border: color-mix(in srgb, var(--primary) 25%, var(--sp-divider));
   --sp-alert-fill: color-mix(in srgb, var(--warning) 9%, var(--sp-panel));
   --sp-alert-ink: #78350f;
+  z-index: 1080;
   padding: clamp(12px, 2.4vw, 30px);
 }
 

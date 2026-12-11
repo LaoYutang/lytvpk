@@ -51,6 +51,10 @@ function icon(name) {
   return svg;
 }
 
+export function createSteamPlayerSearchIcon() {
+  return icon("search");
+}
+
 function button(id, label, className = "sp-button", glyph) {
   const node = element("button", { id, type: "button", class: className });
   setButtonLabel(node, label, glyph);
@@ -101,7 +105,7 @@ function queryForm() {
   });
   const submit = element("button", { id: "sp-submit", type: "submit", class: "sp-button sp-primary sp-search-btn" }, "查询");
   const row = element("div", { class: "sp-form-row" },
-    element("div", { class: "sp-input-inner" }, icon("search"), input), submit);
+    element("div", { class: "sp-input-inner" }, createSteamPlayerSearchIcon(), input), submit);
   const formats = element("p", { id: "sp-formats", class: "sp-support" },
     "支持 ", element("code", {}, "SteamID64"),
     element("span", { class: "sp-divider" }, "·"), element("code", {}, "Steam2"),

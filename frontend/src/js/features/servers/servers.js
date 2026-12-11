@@ -126,6 +126,7 @@ export function configureServers(deps) {
     showError,
     showNotification,
     showConfirmModal,
+    openSteamPlayerLookup: deps.openSteamPlayerLookup,
     FetchPanelServerStatus,
     RestartPanelServer,
     FetchPanelMapList,
