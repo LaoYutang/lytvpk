@@ -300,11 +300,11 @@ export function openSteamPlayerLookup({ lookupPlayer, copyText, openExternal } =
       if (overlay.isConnected) showError("打开 Steam 主页失败");
     }
   });
+  overlay.addEventListener("mousedown", (event) => {
+    // Keep focus in the dialog so Escape still works after a backdrop click.
+    if (event.target === overlay) event.preventDefault();
+  });
   overlay.addEventListener("click", (event) => {
-    if (event.target === overlay) {
-      close();
-      return;
-    }
     const remove = event.target.closest("[data-remove]");
     const tab = event.target.closest("[data-game-view], [data-compare-mode], [data-compare-group]");
     if (remove) {
