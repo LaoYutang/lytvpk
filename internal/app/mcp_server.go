@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -28,12 +29,17 @@ const (
 	mcpRequestBodyLimit = 32 << 10
 	mcpResponseLimit    = 3 << 20
 	mcpConcurrentLimit  = 8
+
+	mcpWorkshopResolveTool           = "workshop_resolve"
+	mcpWorkshopEnqueueDownloadsTool  = "workshop_enqueue_downloads"
+	mcpWorkshopGetDownloadStatusTool = "workshop_get_download_status"
 )
 
 type MCPSettings struct {
-	Enabled        bool `json:"enabled"`
-	WorkshopAccess bool `json:"workshopAccess"`
-	Port           int  `json:"port"`
+	Enabled           bool `json:"enabled"`
+	WorkshopAccess    bool `json:"workshopAccess"`
+	ModDownloadAccess bool `json:"modDownloadAccess"`
+	Port              int  `json:"port"`
 }
 
 func (settings MCPSettings) withDefaultPort() MCPSettings {
@@ -60,13 +66,28 @@ type MCPStatus struct {
 }
 
 type mcpRuntime struct {
-	server   *http.Server
-	listener net.Listener
-	address  string
-	handler  http.Handler
-	requests chan struct{}
-	scope    context.Context
-	revoke   context.CancelFunc
+	server                *http.Server
+	listener              net.Listener
+	address               string
+	handler               http.Handler
+	requests              chan struct{}
+	scope                 context.Context
+	revoke                context.CancelFunc
+	workshopScope         mcpPermissionScope
+	modDownloadScope      mcpPermissionScope
+	modDownloadGeneration string
+}
+
+type mcpPermissionScope struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+func (scope *mcpPermissionScope) reset(parent context.Context) {
+	if scope.cancel != nil {
+		scope.cancel()
+	}
+	scope.ctx, scope.cancel = context.WithCancel(parent)
 }
 
 func (server *mcpRuntime) resetAccess() {
@@ -74,6 +95,13 @@ func (server *mcpRuntime) resetAccess() {
 		server.revoke()
 	}
 	server.scope, server.revoke = context.WithCancel(context.Background())
+	server.workshopScope.reset(server.scope)
+	server.resetModDownloadAccess()
+}
+
+func (server *mcpRuntime) resetModDownloadAccess() {
+	server.modDownloadScope.reset(server.scope)
+	server.modDownloadGeneration = rand.Text()
 }
 
 func (server *mcpRuntime) close() {
@@ -84,15 +112,45 @@ func (server *mcpRuntime) close() {
 
 type mcpAccessKey struct{}
 
+type mcpPermissions uint32
+
+const (
+	mcpWorkshopPermission mcpPermissions = 1 << iota
+	mcpModDownloadPermission
+)
+
 type mcpRequestAccess struct {
-	ctx            context.Context
-	clientKey      string
-	workshopAccess bool
+	ctx                  context.Context
+	scope                context.Context
+	workshopScope        context.Context
+	modDownloadScope     context.Context
+	workshopClientKey    string
+	modDownloadClientKey string
+	granted              mcpPermissions
+	usedPermissions      atomic.Uint32
+}
+
+func (access *mcpRequestAccess) permissionChanged() bool {
+	used := mcpPermissions(access.usedPermissions.Load())
+	return (used&mcpWorkshopPermission != 0 && access.workshopScope.Err() != nil) ||
+		(used&mcpModDownloadPermission != 0 && access.modDownloadScope.Err() != nil)
 }
 
 func mcpWorkshopClientKey(ctx context.Context) string {
-	access, _ := ctx.Value(mcpAccessKey{}).(mcpRequestAccess)
-	return access.clientKey
+	access, ok := ctx.Value(mcpAccessKey{}).(*mcpRequestAccess)
+	if !ok {
+		return ""
+	}
+	return access.workshopClientKey
+}
+
+func mcpModDownloadClientKey(ctx context.Context) string {
+	access, ok := ctx.Value(mcpAccessKey{}).(*mcpRequestAccess)
+	if !ok || access.granted&mcpModDownloadPermission == 0 || access.modDownloadScope.Err() != nil ||
+		access.ctx.Err() != nil || ctx.Err() != nil {
+		return ""
+	}
+	return access.modDownloadClientKey
 }
 
 func (a *App) GetMCPStatus() MCPStatus {
@@ -160,7 +218,10 @@ func (a *App) SetMCPSettings(settings MCPSettings) (MCPStatus, error) {
 	case active != nil:
 		a.mcpError = ""
 		if settings.WorkshopAccess != previous.WorkshopAccess {
-			active.resetAccess()
+			active.workshopScope.reset(active.scope)
+		}
+		if settings.ModDownloadAccess != previous.ModDownloadAccess {
+			active.resetModDownloadAccess()
 		}
 	}
 	return a.mcpStatusLocked(), nil
@@ -263,7 +324,9 @@ func (a *App) openMCPLocked(port int) (*mcpRuntime, error) {
 		runtime.handler = active.handler
 	}
 	if runtime.handler == nil {
-		runtime.handler = newMCPHandler(a.registerWorkshopMCPTools)
+		// Workshop cursors and image references are shared by both views that expose them.
+		workshop := &workshopMCPTools{app: a}
+		runtime.handler = newMCPHandler(workshop.register, a.registerWorkshopDownloadMCPTools)
 	}
 	runtime.server = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -302,21 +365,29 @@ func (a *App) stopMCPLocked() {
 	runtime.close()
 }
 
-func newMCPHandler(register func(*mcp.Server)) http.Handler {
+func newMCPHandler(registerWorkshop, registerModDownload func(*mcp.Server)) http.Handler {
 	options := &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	}
 	impl := &mcp.Implementation{Name: "lytvpk", Title: "LytVPK", Version: AppVersion}
-	empty := mcp.NewServer(impl, options)
-	workshop := mcp.NewServer(impl, options)
-	register(workshop)
-	workshop.AddReceivingMiddleware(mcpRequestCancellation)
-	return mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		access, _ := r.Context().Value(mcpAccessKey{}).(mcpRequestAccess)
-		if access.workshopAccess {
-			return workshop
+	servers := make(map[mcpPermissions]*mcp.Server, 4)
+	for _, permissions := range []mcpPermissions{0, mcpWorkshopPermission, mcpModDownloadPermission, mcpWorkshopPermission | mcpModDownloadPermission} {
+		server := mcp.NewServer(impl, options)
+		if permissions&mcpWorkshopPermission != 0 {
+			registerWorkshop(server)
 		}
-		return empty
+		if permissions&mcpModDownloadPermission != 0 {
+			registerModDownload(server)
+		}
+		server.AddReceivingMiddleware(mcpRequestCancellation)
+		servers[permissions] = server
+	}
+	return mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		access, ok := r.Context().Value(mcpAccessKey{}).(*mcpRequestAccess)
+		if !ok {
+			return servers[0]
+		}
+		return servers[access.granted]
 	}, &mcp.StreamableHTTPOptions{
 		Stateless:                    true,
 		JSONResponse:                 true,
@@ -325,11 +396,26 @@ func newMCPHandler(register func(*mcp.Server)) http.Handler {
 	})
 }
 
+func mcpMethodPermissions(method string, req mcp.Request) mcpPermissions {
+	if method == "tools/list" {
+		return mcpWorkshopPermission | mcpModDownloadPermission
+	}
+	if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
+		switch call.Params.Name {
+		case mcpWorkshopResolveTool, mcpWorkshopEnqueueDownloadsTool, mcpWorkshopGetDownloadStatusTool:
+			return mcpModDownloadPermission
+		default:
+			return mcpWorkshopPermission
+		}
+	}
+	return 0
+}
+
 // Older MCP protocol versions detach the SDK handler from the HTTP request's
 // cancellation. Restore it while preserving the SDK's request context values.
 func mcpRequestCancellation(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		access, ok := ctx.Value(mcpAccessKey{}).(mcpRequestAccess)
+		access, ok := ctx.Value(mcpAccessKey{}).(*mcpRequestAccess)
 		if !ok {
 			return nil, errors.New("MCP request authorization is missing")
 		}
@@ -340,9 +426,25 @@ func mcpRequestCancellation(next mcp.MethodHandler) mcp.MethodHandler {
 		defer cancel()
 		stop := context.AfterFunc(access.ctx, cancel)
 		defer stop()
+		permissions := mcpMethodPermissions(method, req)
+		access.usedPermissions.Or(uint32(permissions))
+		if access.scope.Err() != nil || access.permissionChanged() {
+			return nil, context.Canceled
+		}
+		if permissions&mcpWorkshopPermission != 0 {
+			stop := context.AfterFunc(access.workshopScope, cancel)
+			defer stop()
+		}
+		if permissions&mcpModDownloadPermission != 0 {
+			stop := context.AfterFunc(access.modDownloadScope, cancel)
+			defer stop()
+		}
 		result, err := next(ctx, method, req)
 		if denied := access.ctx.Err(); denied != nil {
 			return nil, denied
+		}
+		if access.scope.Err() != nil || access.permissionChanged() {
+			return nil, context.Canceled
 		}
 		return result, err
 	}
@@ -371,9 +473,19 @@ func (a *App) serveMCP(w http.ResponseWriter, r *http.Request, runtime *mcpRunti
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
-	scope := runtime.scope
-	clientKey := mcpDigest("lytvpk-workshop-client:" + a.mcpTokenDigest)
-	workshopAccess := a.mcpSettings.WorkshopAccess
+	access := &mcpRequestAccess{
+		scope:             runtime.scope,
+		workshopScope:     runtime.workshopScope.ctx,
+		modDownloadScope:  runtime.modDownloadScope.ctx,
+		workshopClientKey: mcpDigest("lytvpk-workshop-client:" + a.mcpTokenDigest),
+	}
+	if a.mcpSettings.WorkshopAccess {
+		access.granted |= mcpWorkshopPermission
+	}
+	if a.mcpSettings.ModDownloadAccess {
+		access.granted |= mcpModDownloadPermission
+		access.modDownloadClientKey = mcpDigest("lytvpk-mod-download-client:" + a.mcpTokenDigest + ":" + runtime.modDownloadGeneration)
+	}
 	a.mcpMu.Unlock()
 
 	select {
@@ -387,16 +499,16 @@ func (a *App) serveMCP(w http.ResponseWriter, r *http.Request, runtime *mcpRunti
 
 	ctx, cancel := context.WithTimeout(r.Context(), mcpRequestTimeout)
 	defer cancel()
-	stop := context.AfterFunc(scope, cancel)
+	stop := context.AfterFunc(access.scope, cancel)
 	defer stop()
-	access := mcpRequestAccess{ctx: ctx, clientKey: clientKey, workshopAccess: workshopAccess}
+	access.ctx = ctx
 	req := r.Clone(context.WithValue(ctx, mcpAccessKey{}, access))
 	req.Header.Del("Authorization")
 
 	response := &mcpResponse{header: make(http.Header)}
 	handler.ServeHTTP(response, req)
 	switch {
-	case scope.Err() != nil:
+	case access.scope.Err() != nil || access.permissionChanged():
 		http.Error(w, "MCP access changed", http.StatusForbidden)
 	case r.Context().Err() != nil:
 		return
@@ -420,7 +532,7 @@ func authorizedMCPRequest(r *http.Request, digest string) bool {
 }
 
 // Buffer one bounded result so a request invalidated during execution cannot
-// send workshop data after the permission or the token changes.
+// send tool data after the permission or the token changes.
 type mcpResponse struct {
 	header   http.Header
 	status   int

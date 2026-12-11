@@ -245,16 +245,14 @@ func (a *App) downloadWorker(
 	file *os.File,
 	downloadUrl string,
 	bestIP string,
+	restricted bool,
 ) {
 	const maxRetries = 3
 
 	// One client per worker so connections can be reused across blocks via HTTP keep-alive
 	transport := buildDownloadTransport(bestIP, downloadUrl)
 	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   0,
-	}
+	client := newWorkshopDownloadClient(transport, 0, restricted)
 
 	for {
 		block, ok := bm.NextBlock()

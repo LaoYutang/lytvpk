@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,6 +33,10 @@ func GetMetaFilePath(filePath string) string {
 
 // SaveWorkshopMeta 将工坊详情保存为.meta文件
 func SaveWorkshopMeta(filePath string, details WorkshopFileDetails) error {
+	return saveWorkshopMeta(filePath, details, true)
+}
+
+func saveWorkshopMeta(filePath string, details WorkshopFileDetails, replace bool) error {
 	meta := WorkshopMeta{
 		WorkshopID:   details.PublishedFileId,
 		Title:        details.Title,
@@ -41,7 +46,9 @@ func SaveWorkshopMeta(filePath string, details WorkshopFileDetails) error {
 		FileURL:      details.FileUrl,
 		DownloadedAt: time.Now().Format(time.RFC3339),
 	}
-	return writeWorkshopMeta(filePath, meta)
+	workshopMetaMu.Lock()
+	defer workshopMetaMu.Unlock()
+	return writeWorkshopMetaFileWithReplace(filePath, meta, replace)
 }
 
 // SaveWorkshopDetailMeta 保存从工坊详情接口获取的完整元数据。
@@ -66,6 +73,10 @@ func writeWorkshopMeta(filePath string, meta WorkshopMeta) error {
 }
 
 func writeWorkshopMetaFile(filePath string, meta WorkshopMeta) error {
+	return writeWorkshopMetaFileWithReplace(filePath, meta, true)
+}
+
+func writeWorkshopMetaFileWithReplace(filePath string, meta WorkshopMeta, replace bool) error {
 	metaPath := GetMetaFilePath(filePath)
 
 	data, err := json.MarshalIndent(meta, "", "  ")
@@ -73,7 +84,15 @@ func writeWorkshopMetaFile(filePath string, meta WorkshopMeta) error {
 		return err
 	}
 
-	return os.WriteFile(metaPath, data, 0644)
+	if replace {
+		return os.WriteFile(metaPath, data, 0644)
+	}
+	out, err := openWorkshopDownloadSidecar(metaPath, false)
+	if err != nil {
+		return err
+	}
+	_, writeErr := out.Write(data)
+	return errors.Join(writeErr, out.Close())
 }
 
 func workshopTimeUpdatedRFC3339(value interface{}) string {

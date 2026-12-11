@@ -20,6 +20,25 @@ function button(text, id, className = "btn btn-outline btn-small") {
   return node;
 }
 
+function permissionCard(id, title, description) {
+  const card = element("div", "settings-mcp-permission");
+  const label = element("label", "settings-mcp-permission-option");
+  const checkbox = element("input", "file-checkbox");
+  checkbox.type = "checkbox";
+  checkbox.id = "settings-mcp-" + id + "-access";
+  const info = element("span", "settings-mcp-permission-info");
+  const heading = element("strong", "", title);
+  heading.id = "settings-mcp-" + id + "-title";
+  const details = element("span", "setting-row-desc", description);
+  details.id = "settings-mcp-" + id + "-description";
+  checkbox.setAttribute("aria-labelledby", heading.id);
+  checkbox.setAttribute("aria-describedby", details.id);
+  info.append(heading, details);
+  label.append(checkbox, info);
+  card.append(label);
+  return { card, checkbox };
+}
+
 function configurationPrompt(url, token) {
   return [
     "请添加名为 LytVPK 的 MCP 服务器。",
@@ -28,9 +47,14 @@ function configurationPrompt(url, token) {
     "请求头 Authorization: Bearer " + token,
     "仅把令牌写入客户端本机配置或密钥存储。不要回显令牌、记录到日志，或将令牌发送到上述本机端点之外。",
     "",
-    "如果服务或工具尚未启用，请让我在 LytVPK 的设置 → AI 工具中开启 MCP 服务和创意工坊访问。",
-    "连接后调用 tools/list，核对 workshop_list_filters、workshop_search、workshop_get_item 和 workshop_get_images 四项。",
-    "仅汇报连接和工具发现是否成功。",
+    "如果服务尚未启用，请让我在 LytVPK 的设置 → AI 工具中开启 MCP 服务。创意工坊访问和 MOD 下载权限可按需分别开启。",
+    "连接后调用 tools/list。开启创意工坊访问时，核对 workshop_list_filters、workshop_search、workshop_get_item 和 workshop_get_images。",
+    "开启 MOD 下载时，核对 workshop_resolve、workshop_enqueue_downloads 和 workshop_get_download_status。",
+    "本次配置只汇报连接和工具发现结果。",
+    "",
+    "处理下载请求时，先用 workshop_resolve 的 items 提交工坊链接或 ID，列出可下载项及不可下载的原因。如果下载可能替换已有 MOD，请先说明涉及哪些条目，并请我确认是否允许替换。",
+    "等我在对话中明确确认要下载的条目后，再调用 workshop_enqueue_downloads。提交本批解析返回的 resolve_id 和本批确认下载的 workshop_ids。只将我明确同意替换的已选条目填入 replace_workshop_ids。",
+    "用 workshop_get_download_status 的 task_ids 查询指定任务的状态、进度和失败原因。",
   ].join("\n");
 }
 
@@ -75,22 +99,11 @@ export function appendAIToolsPanel(layout, { isCurrentRender, showNotification }
   permissionsHeading.id = "settings-mcp-permissions-heading";
   permissions.setAttribute("aria-labelledby", permissionsHeading.id);
   const permissionList = element("div", "settings-mcp-permission-list");
-  const permission = element("div", "settings-mcp-permission");
-  const workshopLabel = element("label", "settings-mcp-permission-option");
-  const workshopAccess = element("input", "file-checkbox");
-  workshopAccess.type = "checkbox";
-  workshopAccess.id = "settings-mcp-workshop-access";
-  workshopAccess.setAttribute("aria-labelledby", "settings-mcp-workshop-title");
-  workshopAccess.setAttribute("aria-describedby", "settings-mcp-workshop-description");
-  const workshopInfo = element("span", "settings-mcp-permission-info");
-  const workshopTitle = element("strong", "", "创意工坊访问");
-  workshopTitle.id = "settings-mcp-workshop-title";
-  const workshopDescription = element("span", "setting-row-desc", "搜索、筛选和排序公开的 L4D2 工坊内容，查看详情与预览图。");
-  workshopDescription.id = "settings-mcp-workshop-description";
-  workshopInfo.append(workshopTitle, workshopDescription);
-  workshopLabel.append(workshopAccess, workshopInfo);
-  permission.append(workshopLabel);
-  permissionList.append(permission);
+  const permissionControls = Object.entries({
+    workshopAccess: permissionCard("workshop", "创意工坊访问", "搜索、筛选和排序公开的 L4D2 工坊内容，查看详情与预览图。"),
+    modDownloadAccess: permissionCard("mod-download", "MOD 下载", "解析工坊链接和合集、添加下载任务，查看进度与失败原因。"),
+  });
+  for (const [, { card: permission }] of permissionControls) permissionList.append(permission);
   permissions.append(permissionsHeading, permissionList);
 
   const connection = element("section", "settings-mcp-section");
@@ -201,9 +214,11 @@ export function appendAIToolsPanel(layout, { isCurrentRender, showNotification }
     enabled.checked = settings?.enabled === true;
     enabled.disabled = !editable;
     toggle.classList.toggle("toggle-switch-disabled", !editable);
-    workshopAccess.checked = settings?.workshopAccess === true;
-    workshopAccess.disabled = !editable || !enabled.checked;
-    permission.dataset.disabled = String(!enabled.checked);
+    for (const [key, { card: permission, checkbox }] of permissionControls) {
+      checkbox.checked = settings?.[key] === true;
+      checkbox.disabled = !editable || !enabled.checked;
+      permission.dataset.disabled = String(!enabled.checked);
+    }
     card.setAttribute("aria-busy", String(busy));
 
     state.dataset.state = running ? "running" : settings?.enabled ? "stopped" : "closed";
@@ -275,12 +290,12 @@ export function appendAIToolsPanel(layout, { isCurrentRender, showNotification }
     const settings = {
       port: status.settings.port ?? DEFAULT_PORT,
       enabled: enabled.checked,
-      workshopAccess: workshopAccess.checked,
     };
+    for (const [key, { checkbox }] of permissionControls) settings[key] = checkbox.checked;
     return run(() => applySettings(settings), "保存 MCP 设置失败");
   }
   enabled.addEventListener("change", saveSettings);
-  workshopAccess.addEventListener("change", saveSettings);
+  for (const [, { checkbox }] of permissionControls) checkbox.addEventListener("change", saveSettings);
 
   portInput.addEventListener("input", () => {
     portDraft = portInput.value;

@@ -156,7 +156,7 @@ func (a *App) downloadSingle(ctx context.Context, task *DownloadTask, downloadUR
 
 	transport := buildDownloadTransport(bestIP, downloadURL)
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
+	client := newWorkshopDownloadClient(transport, 0, task.policy != "")
 	var resp *http.Response
 	for {
 		for attempt := 0; attempt < 3; attempt++ {

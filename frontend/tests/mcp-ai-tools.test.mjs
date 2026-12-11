@@ -41,9 +41,9 @@ class Element {
 
 const url = (port) => "http://127.0.0.1:" + port + "/mcp";
 
-function fixture({ enabled = false, running = enabled, workshopAccess = false, hasToken = false, bindError, rotate } = {}) {
+function fixture({ enabled = false, running = enabled, workshopAccess = false, modDownloadAccess = false, hasToken = false, bindError, rotate } = {}) {
   const initialPort = 19528;
-  const state = { settings: { port: initialPort, enabled, workshopAccess }, running, hasToken, url: url(initialPort), error: bindError };
+  const state = { settings: { port: initialPort, enabled, workshopAccess, modDownloadAccess }, running, hasToken, url: url(initialPort), error: bindError };
   const checkedUpdates = [];
   const copied = [];
   const document = new Element();
@@ -90,14 +90,15 @@ function fixture({ enabled = false, running = enabled, workshopAccess = false, h
     input.value = value;
     await input.emit("input");
   }
+  function setChecked(suffix, checked) {
+    const input = find(suffix);
+    input.checked = checked;
+    return input.emit("change");
+  }
   return {
-    state, checkedUpdates, copied, document, layout, find, editPort,
+    state, checkedUpdates, copied, document, layout, find, editPort, setChecked,
     refresh: () => nav.emit("click"),
-    setEnabled(value) {
-      const input = find("enabled");
-      input.checked = value;
-      return input.emit("change");
-    },
+    setEnabled: (value) => setChecked("enabled", value),
     leaveTab() {
       panel.classList.toggle("active", false);
       return sidebar.emit("click", { target: otherTab });
@@ -127,15 +128,59 @@ test("workshop access reuses the MOD list checkbox and keeps its saved selection
   assert.equal(check.disabled, false);
 
   await ui.setEnabled(false);
-  assert.deepEqual(ui.checkedUpdates[0], { enabled: false, workshopAccess: true, port: 19528 });
+  assert.deepEqual(ui.checkedUpdates[0], { enabled: false, workshopAccess: true, modDownloadAccess: false, port: 19528 });
   assert.equal(check.checked, true);
   assert.equal(check.disabled, true);
   assert.equal(permission.dataset.disabled, "true");
   assert.equal(ui.find("port").disabled, false);
 });
 
+test("MOD downloads are off for old settings and can be toggled independently from workshop access", async () => {
+  const ui = fixture({ enabled: true });
+  delete ui.state.settings.modDownloadAccess;
+  await ui.refresh();
+
+  const workshop = ui.find("workshop-access");
+  const download = ui.find("mod-download-access");
+  const permissionList = ui.layout.querySelector(".settings-mcp-permission-list");
+  const [workshopCard, downloadCard] = permissionList.children;
+  assert.equal(downloadCard.className, workshopCard.className);
+  assert.equal(downloadCard.querySelector(".settings-mcp-permission-option").children[0], download);
+  assert.equal(download.className, "file-checkbox");
+  assert.equal(download.type, "checkbox");
+  assert.equal(download.checked, false);
+  assert.equal(download.disabled, false);
+  assert.equal(ui.find("mod-download-title").textContent, "MOD 下载");
+  assert.equal(download.attributes["aria-labelledby"], ui.find("mod-download-title").id);
+  assert.equal(download.attributes["aria-describedby"], ui.find("mod-download-description").id);
+
+  await ui.setChecked("mod-download-access", true);
+  assert.equal(workshop.checked, false);
+  assert.equal(download.checked, true);
+  await ui.setChecked("workshop-access", true);
+  assert.equal(download.checked, true);
+  await ui.setChecked("mod-download-access", false);
+  assert.equal(workshop.checked, true);
+  await ui.setChecked("mod-download-access", true);
+  await ui.setEnabled(false);
+  assert.equal(download.checked, true);
+  assert.equal(download.disabled, true);
+  assert.equal(downloadCard.dataset.disabled, "true");
+  await ui.setEnabled(true);
+  assert.equal(download.checked, true);
+  assert.equal(download.disabled, false);
+  assert.deepEqual(ui.checkedUpdates, [
+    { enabled: true, workshopAccess: false, modDownloadAccess: true, port: 19528 },
+    { enabled: true, workshopAccess: true, modDownloadAccess: true, port: 19528 },
+    { enabled: true, workshopAccess: true, modDownloadAccess: false, port: 19528 },
+    { enabled: true, workshopAccess: true, modDownloadAccess: true, port: 19528 },
+    { enabled: false, workshopAccess: true, modDownloadAccess: true, port: 19528 },
+    { enabled: true, workshopAccess: true, modDownloadAccess: true, port: 19528 },
+  ]);
+});
+
 test("port input validates without a save and can save a valid port with the service off", async () => {
-  const ui = fixture();
+  const ui = fixture({ modDownloadAccess: true });
   await ui.refresh();
   assert.equal(ui.find("port").value, "19528");
   for (const value of ["0", "-1", "65536", "1e3", "8080.5"]) {
@@ -147,7 +192,7 @@ test("port input validates without a save and can save a valid port with the ser
   assert.equal(ui.checkedUpdates.length, 0);
   await ui.editPort("24680");
   await ui.submitPort();
-  assert.deepEqual(ui.checkedUpdates[0], { enabled: false, workshopAccess: false, port: 24680 });
+  assert.deepEqual(ui.checkedUpdates[0], { enabled: false, workshopAccess: false, modDownloadAccess: true, port: 24680 });
   assert.equal(ui.find("address").textContent, url(24680));
   await ui.find("copy-address").emit("click");
   assert.deepEqual(ui.copied, [url(24680)]);
@@ -208,6 +253,10 @@ test("only fresh credentials can be copied, and the AI prompt is built locally a
   for (const word of [
     url(19528), "Streamable HTTP", "Authorization: Bearer " + fixtureToken, "tools/list", "不要回显",
     "workshop_list_filters", "workshop_search", "workshop_get_item", "workshop_get_images",
+    "开启 MOD 下载时", "workshop_resolve", "workshop_enqueue_downloads", "workshop_get_download_status",
+    "workshop_resolve 的 items", "请我确认是否允许替换", "等我在对话中明确确认要下载的条目",
+    "本批解析返回的 resolve_id 和本批确认下载的 workshop_ids",
+    "只将我明确同意替换的已选条目填入 replace_workshop_ids", "workshop_get_download_status 的 task_ids",
   ]) {
     assert.ok(prompt.includes(word), "copy prompt omitted a required configuration instruction");
   }
