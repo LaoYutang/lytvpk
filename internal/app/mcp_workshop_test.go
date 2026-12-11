@@ -142,7 +142,7 @@ func TestMCPWorkshopExposesStructuredContracts(t *testing.T) {
 	})
 	ctx := context.Background()
 	s := mcp.NewServer(&mcp.Implementation{Name: "workshop-fixture", Version: "1"}, nil)
-	app.registerWorkshopMCPTools(s)
+	(&workshopMCPTools{app: app}).register(s)
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	server, err := s.Connect(ctx, serverTransport, nil)
 	if err != nil {

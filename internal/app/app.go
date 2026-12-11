@@ -92,6 +92,7 @@ type App struct {
 	pendingRestorePlan     *snapshotPendingRestorePlan
 	mcpMu                  sync.Mutex
 	mcpRuntime             *mcpRuntime
+	mcpDownloadPlans       workshopMCPReferences[*workshopMCPDownloadPlan]
 	mcpError               string
 	mcpShuttingDown        bool
 
@@ -172,6 +173,7 @@ type ConfigFile struct {
 	// v2: localStorage migrated; v3: workshop DNS; v4: sorting; v5: API line.
 	// v6: server view; v7: preferred Workshop IP operator; v8: MCP settings.
 	// v9: configurable local MCP port.
+	// v10: independent MCP MOD download permission.
 	MigrationVersion int `json:"migrationVersion"`
 }
 

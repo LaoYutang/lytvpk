@@ -48,7 +48,7 @@ func (a *App) snapshotDownloadTasks() []persistedDownloadTask {
 	for _, task := range taskManager.tasks {
 		copy := *task
 		copy.Speed = ""
-		record := persistedDownloadTask{Task: copy, RootDir: task.rootDir}
+		record := persistedDownloadTask{Task: copy, RootDir: task.rootDir, Policy: task.policy}
 		if task.transfer != nil {
 			transferCopy := *task.transfer
 			transferCopy.completedBlocks = append([]bool(nil), task.transfer.completedBlocks...)

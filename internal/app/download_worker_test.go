@@ -113,7 +113,7 @@ func TestDownloadWorkerRetriesPartialBlock(t *testing.T) {
 	defer file.Close()
 	bm := NewBlockManager(4, 1, 4)
 	defer bm.cancel()
-	(&App{}).downloadWorker(0, bm, file, server.URL, "")
+	(&App{}).downloadWorker(0, bm, file, server.URL, "", false)
 	if calls.Load() != 2 || bm.blocks[0].Status() != blockStatusCompleted || bm.HasFatalError() != nil {
 		t.Fatalf("calls=%d status=%d error=%v", calls.Load(), bm.blocks[0].Status(), bm.HasFatalError())
 	}
