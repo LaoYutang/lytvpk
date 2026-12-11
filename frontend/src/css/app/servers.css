@@ -1044,9 +1044,43 @@
   font-family: var(--font-mono);
   color: var(--text-secondary);
   max-width: 12rem;
+  white-space: nowrap;
+}
+
+.panel-player-steamid-content {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.panel-player-steamid-value {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.panel-player-lookup-btn {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.panel-player-lookup-btn:hover,
+.panel-player-lookup-btn:focus-visible {
+  background: var(--primary-100);
+  color: var(--primary-dark);
+}
+
+.panel-player-lookup-btn .ico {
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
 .panel-map-toolbar,

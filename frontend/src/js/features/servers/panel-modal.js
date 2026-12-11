@@ -1,9 +1,11 @@
 import { normalizePanelUrl } from "./panel-url.js";
 import { getAPILineSnapshot, isCurrentAPILine } from "../../core/api-line.js";
+import { createSteamPlayerSearchIcon } from "../diagnostics/steam-player-lookup-view.js";
 
 let showError;
 let showNotification;
 let showConfirmModal;
+let openSteamPlayerLookup;
 let FetchPanelServerStatus;
 let RestartPanelServer;
 let FetchPanelMapList;
@@ -37,6 +39,7 @@ export function configurePanelModal(deps) {
     showError,
     showNotification,
     showConfirmModal,
+    openSteamPlayerLookup,
     FetchPanelServerStatus,
     RestartPanelServer,
     FetchPanelMapList,
@@ -82,6 +85,7 @@ let panelMapFilesRefreshTimer = null;
 const completedPanelUploadNotifications = new Set();
 
 const PANEL_MAP_ISSUE_BATCH_SIZE = 10;
+const STEAM_ID_FORMAT = /^(?:\d{17}|STEAM_[01]:[01]:\d+|U:1:\d+|\[U:1:\d+\])$/i;
 
 const PANEL_DIFFICULTIES = [
   { value: "简单", desc: "Easy" },
@@ -208,7 +212,11 @@ function renderPanelStatus(server, status, isCurrentStatus) {
       (user) => `
         <tr>
           <td class="player-name">${escapeHtml(user.name || "Unknown")}</td>
-          <td class="panel-player-steamid">${escapeHtml(user.steamid || "-")}</td>
+          <td class="panel-player-steamid">
+            <div class="panel-player-steamid-content">
+              <span class="panel-player-steamid-value">${escapeHtml(user.steamid || "-")}</span>
+            </div>
+          </td>
           <td>${escapeHtml(user.location || getIPHost(user.ip) || "-")}</td>
           <td class="text-right">${Number(user.delay) || 0}ms</td>
           <td class="text-right">${Number(user.loss) || 0}%</td>
@@ -217,6 +225,27 @@ function renderPanelStatus(server, status, isCurrentStatus) {
       `
     )
     .join("");
+
+  if (!openSteamPlayerLookup) return;
+  users.forEach((user, index) => {
+    const steamID = user.steamid?.trim();
+    if (!STEAM_ID_FORMAT.test(steamID)) return;
+
+    const content = playerList.rows[index].querySelector(".panel-player-steamid-content");
+    const value = content.querySelector(".panel-player-steamid-value");
+    value.textContent = steamID;
+    value.title = steamID;
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "panel-player-lookup-btn";
+    button.title = "查询玩家详情";
+    button.setAttribute("aria-label", `查询玩家详情 ${steamID}`);
+    button.append(createSteamPlayerSearchIcon());
+    button.addEventListener("click", () => openSteamPlayerLookup(steamID));
+
+    content.append(button);
+  });
 }
 
 async function updatePanelMapName(rawMap, target, isCurrentStatus, line) {

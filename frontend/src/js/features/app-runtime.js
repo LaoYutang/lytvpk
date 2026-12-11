@@ -284,6 +284,15 @@ const ChangePanelDifficulty = (serverID, difficulty) => {
   return method(serverID, difficulty);
 };
 
+function showSteamPlayerLookup(initialSteamID) {
+  openSteamPlayerLookup({
+    lookupPlayer: LookupSteamPlayer,
+    copyText: ClipboardSetText,
+    openExternal: BrowserOpenURL,
+    initialSteamID,
+  });
+}
+
 configureServers({
   getConfig,
   saveConfig,
@@ -302,6 +311,7 @@ configureServers({
   BrowserOpenURL,
   ClipboardGetText,
   ClipboardSetText,
+  openSteamPlayerLookup: showSteamPlayerLookup,
   FetchPanelServerStatus,
   RestartPanelServer,
   FetchPanelMapList,
@@ -683,11 +693,7 @@ function setupSettingsAndAboutListeners() {
         openVPKPackTool,
         openSprayTool,
         openSnapshotTool,
-        openSteamPlayerLookup: () => openSteamPlayerLookup({
-          lookupPlayer: LookupSteamPlayer,
-          copyText: ClipboardSetText,
-          openExternal: BrowserOpenURL,
-        }),
+        openSteamPlayerLookup: showSteamPlayerLookup,
         refreshFilesKeepFilter,
       });
     } else if (page === "about") {
