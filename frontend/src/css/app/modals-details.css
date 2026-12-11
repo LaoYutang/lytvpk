@@ -69,7 +69,6 @@
   border: none;
   background: var(--bg-hover);
   color: var(--text-muted);
-  font-size: var(--text-lg);
   cursor: pointer;
   border-radius: var(--radius-full);
   transition: all var(--duration-150) var(--ease-out);
@@ -77,6 +76,26 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.close-btn::before {
+  content: "";
+  width: 1rem;
+  height: 1rem;
+  background-color: currentColor;
+  mask: url("../../assets/icons/modal-close.svg") center / contain no-repeat;
+  pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  .close-btn::before {
+    forced-color-adjust: none;
+    background-color: ButtonText;
+  }
+
+  .close-btn:disabled::before {
+    background-color: GrayText;
+  }
 }
 
 .close-btn:hover {

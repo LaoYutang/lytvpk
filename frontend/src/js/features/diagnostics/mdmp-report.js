@@ -74,7 +74,7 @@ function ensureModal() {
   const subtitle = createEl("p", "", "解析 .mdmp / .dmp 中的客观字段，不做原因判断。");
   titleWrap.append(title, subtitle);
 
-  const closeBtn = createEl("button", "close-btn", "×");
+  const closeBtn = createEl("button", "close-btn");
   closeBtn.type = "button";
   closeBtn.id = "close-mdmp-report-modal-btn";
   closeBtn.setAttribute("aria-label", "关闭");

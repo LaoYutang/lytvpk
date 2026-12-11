@@ -114,7 +114,7 @@ function createModalContent() {
     el("h3", "", "喷漆制作"),
     el("p", "", "制作 L4D2 可用的 VTF/VMT 喷漆文件。")
   );
-  const closeBtn = button("spray-tool-close", "close-btn", "×");
+  const closeBtn = button("spray-tool-close", "close-btn");
   closeBtn.setAttribute("aria-label", "关闭");
   header.append(titleWrap, closeBtn);
 

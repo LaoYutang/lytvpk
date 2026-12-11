@@ -166,7 +166,6 @@ function ensureSnapshotModal() {
   const closeButton = document.createElement("button");
   closeButton.type = "button";
   closeButton.className = "close-btn";
-  closeButton.textContent = "×";
   closeButton.setAttribute("aria-label", "关闭");
   closeButton.addEventListener("click", closeSnapshotTool);
 

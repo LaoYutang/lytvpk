@@ -218,7 +218,7 @@ export function createSteamPlayerLookupView() {
       class: "close-btn",
       "aria-label": "关闭弹窗",
       title: "关闭弹窗",
-    }, "×"));
+    }));
   const body = element("div", { class: "sp-body" }, querySection(), compareSection());
   const queryFooter = element("footer", { id: "sp-query-footer", class: "sp-footer" },
     element("span", { id: "sp-selection-label", class: "sp-footer-label" }, "对比列表"),
