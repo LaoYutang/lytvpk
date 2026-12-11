@@ -41,9 +41,22 @@ class Element {
 
 const url = (port) => "http://127.0.0.1:" + port + "/mcp";
 
-function fixture({ enabled = false, running = enabled, workshopAccess = false, modDownloadAccess = false, hasToken = false, bindError, rotate } = {}) {
+function fixture({
+  enabled = false,
+  running = enabled,
+  workshopAccess = false,
+  modDownloadAccess = false,
+  modReadAccess = false,
+  modWriteAccess = false,
+  hasToken = false,
+  bindError,
+  rotate,
+} = {}) {
   const initialPort = 19528;
-  const state = { settings: { port: initialPort, enabled, workshopAccess, modDownloadAccess }, running, hasToken, url: url(initialPort), error: bindError };
+  const state = {
+    settings: { port: initialPort, enabled, workshopAccess, modDownloadAccess, modReadAccess, modWriteAccess },
+    running, hasToken, url: url(initialPort), error: bindError,
+  };
   const checkedUpdates = [];
   const copied = [];
   const document = new Element();
@@ -128,7 +141,7 @@ test("workshop access reuses the MOD list checkbox and keeps its saved selection
   assert.equal(check.disabled, false);
 
   await ui.setEnabled(false);
-  assert.deepEqual(ui.checkedUpdates[0], { enabled: false, workshopAccess: true, modDownloadAccess: false, port: 19528 });
+  assert.deepEqual(ui.checkedUpdates[0], { enabled: false, workshopAccess: true, modDownloadAccess: false, modReadAccess: false, modWriteAccess: false, port: 19528 });
   assert.equal(check.checked, true);
   assert.equal(check.disabled, true);
   assert.equal(permission.dataset.disabled, "true");
@@ -176,11 +189,49 @@ test("MOD downloads are off for old settings and can be toggled independently fr
     { enabled: true, workshopAccess: true, modDownloadAccess: true, port: 19528 },
     { enabled: false, workshopAccess: true, modDownloadAccess: true, port: 19528 },
     { enabled: true, workshopAccess: true, modDownloadAccess: true, port: 19528 },
-  ]);
+  ].map((settings) => ({ ...settings, modReadAccess: false, modWriteAccess: false })));
+});
+
+test("local MOD permissions default off, and changing read access preserves workshop and download permissions", async () => {
+  const ui = fixture({ enabled: true, workshopAccess: true, modDownloadAccess: true });
+  delete ui.state.settings.modReadAccess;
+  delete ui.state.settings.modWriteAccess;
+  await ui.refresh();
+
+  const read = ui.find("mod-read-access");
+  const write = ui.find("mod-write-access");
+  assert.equal(ui.find("mod-read-title").textContent, "查看本地 MOD");
+  assert.equal(ui.find("mod-write-title").textContent, "修改本地 MOD");
+  assert.equal(read.checked, false);
+  assert.equal(read.disabled, false);
+  assert.equal(write.checked, false);
+  assert.equal(write.disabled, true);
+
+  await ui.setChecked("mod-read-access", true);
+  assert.equal(write.disabled, false);
+  await ui.setChecked("mod-write-access", true);
+  assert.equal(write.checked, true);
+  assert.equal(ui.find("workshop-access").checked, true);
+  assert.equal(ui.find("mod-download-access").checked, true);
+
+  await ui.setEnabled(false);
+  assert.equal(read.checked, true);
+  assert.equal(write.checked, true);
+  await ui.setEnabled(true);
+  await ui.setChecked("mod-read-access", false);
+  assert.equal(write.checked, false);
+  assert.equal(write.disabled, true);
+  assert.deepEqual(ui.checkedUpdates.at(-1), {
+    enabled: true, workshopAccess: true, modDownloadAccess: true, modReadAccess: false, modWriteAccess: false, port: 19528,
+  });
+
+  await ui.setChecked("mod-read-access", true);
+  assert.equal(write.checked, false);
+  assert.equal(write.disabled, false);
 });
 
 test("port input validates without a save and can save a valid port with the service off", async () => {
-  const ui = fixture({ modDownloadAccess: true });
+  const ui = fixture({ modDownloadAccess: true, modReadAccess: true, modWriteAccess: true });
   await ui.refresh();
   assert.equal(ui.find("port").value, "19528");
   for (const value of ["0", "-1", "65536", "1e3", "8080.5"]) {
@@ -192,7 +243,7 @@ test("port input validates without a save and can save a valid port with the ser
   assert.equal(ui.checkedUpdates.length, 0);
   await ui.editPort("24680");
   await ui.submitPort();
-  assert.deepEqual(ui.checkedUpdates[0], { enabled: false, workshopAccess: false, modDownloadAccess: true, port: 24680 });
+  assert.deepEqual(ui.checkedUpdates[0], { enabled: false, workshopAccess: false, modDownloadAccess: true, modReadAccess: true, modWriteAccess: true, port: 24680 });
   assert.equal(ui.find("address").textContent, url(24680));
   await ui.find("copy-address").emit("click");
   assert.deepEqual(ui.copied, [url(24680)]);
@@ -233,7 +284,7 @@ test("a saved port can be retried when startup binding failed", async () => {
 
 test("only fresh credentials can be copied, and the AI prompt is built locally at click from saved address", async () => {
   const fixtureToken = "fixture-only-token";
-  const ui = fixture({ rotate: async () => fixtureToken });
+  const ui = fixture({ modReadAccess: true, modWriteAccess: true, rotate: async () => fixtureToken });
   await ui.refresh();
   const actions = ui.layout.querySelector(".settings-mcp-fresh-actions");
   const secret = ui.layout.querySelector(".settings-mcp-token");
@@ -254,12 +305,15 @@ test("only fresh credentials can be copied, and the AI prompt is built locally a
     url(19528), "Streamable HTTP", "Authorization: Bearer " + fixtureToken, "tools/list", "不要回显",
     "workshop_list_filters", "workshop_search", "workshop_get_item", "workshop_get_images",
     "开启 MOD 下载时", "workshop_resolve", "workshop_enqueue_downloads", "workshop_get_download_status",
+    "mod_list", "mod_list_tags", "mod_set_enabled", "mod_set_tags", "mod_rename", "获取库内 ID", "传入 confirmed: true",
     "workshop_resolve 的 items", "请我确认是否允许替换", "等我在对话中明确确认要下载的条目",
     "本批解析返回的 resolve_id 和本批确认下载的 workshop_ids",
     "只将我明确同意替换的已选条目填入 replace_workshop_ids", "workshop_get_download_status 的 task_ids",
   ]) {
     assert.ok(prompt.includes(word), "copy prompt omitted a required configuration instruction");
   }
+  assert.equal(ui.find("mod-read-access").checked, true);
+  assert.equal(ui.find("mod-write-access").checked, true);
   assert.ok(!prompt.includes("23456"), "copy prompt used the unsaved port");
   await ui.document.emit("app:page-change", { detail: { page: "mods" } });
   assert.equal(actions.hidden, true);

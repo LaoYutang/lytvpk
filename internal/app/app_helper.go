@@ -8,6 +8,8 @@ import (
 	"github.com/hymkor/trash-go"
 )
 
+var vpkSidecarExtensions = [...]string{".jpg", ".jpeg", ".png", ".gif", ".meta"}
+
 // handleSidecarFile 处理伴随文件（如同名图片）的移动/重命名/删除
 // op: "move", "delete" (rename is essentially move)
 // srcPath: 源文件路径 (VPK路径)
@@ -17,9 +19,7 @@ func (a *App) handleSidecarFile(srcPath, destPath string, op string) {
 	srcBase := strings.TrimSuffix(srcPath, srcExt)
 
 	// 可能的图片扩展名和meta扩展名
-	exts := []string{".jpg", ".jpeg", ".png", ".gif", ".meta"}
-
-	for _, ext := range exts {
+	for _, ext := range vpkSidecarExtensions {
 		srcImg := srcBase + ext
 		if _, err := os.Stat(srcImg); err == nil {
 			// Found sidecar file
