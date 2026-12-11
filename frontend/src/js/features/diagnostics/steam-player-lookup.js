@@ -33,7 +33,7 @@ function statusMessage(result, fallback) {
     : message;
 }
 
-export function openSteamPlayerLookup({ lookupPlayer, copyText, openExternal } = {}) {
+export function openSteamPlayerLookup({ lookupPlayer, copyText, openExternal, initialSteamID = "" } = {}) {
   if (activeDialog?.isConnected) {
     activeDialog.querySelector("#sp-close").focus();
     return;
@@ -344,5 +344,7 @@ export function openSteamPlayerLookup({ lookupPlayer, copyText, openExternal } =
   if (background) background.inert = true;
   resize.observe(comparisonTable);
   renderTray();
+  input.value = initialSteamID;
   input.focus();
+  if (initialSteamID) void queryPlayer(initialSteamID);
 }
