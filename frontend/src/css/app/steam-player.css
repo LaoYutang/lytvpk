@@ -48,7 +48,7 @@ html.dark-mode .sp-wrap {
   margin: 0;
 }
 
-.sp-dialog :is(button, input) {
+.sp-dialog :is(button, input):not(:where(.close-btn)) {
   font: inherit;
 }
 
@@ -152,13 +152,6 @@ html.dark-mode .sp-wrap {
 .sp-icon-btn:hover:not(:disabled) {
   color: var(--text-primary);
   background: var(--bg-hover);
-}
-
-.sp-close {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-full);
-  background: var(--bg-card);
 }
 
 .sp-body {

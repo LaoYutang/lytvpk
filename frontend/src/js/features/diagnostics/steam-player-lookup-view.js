@@ -208,7 +208,13 @@ export function createSteamPlayerLookupView() {
     element("div", { class: "sp-heading" },
       element("div", { class: "sp-mark" }, icon("lookup")),
       element("h2", { id: "sp-title" }, "Steam 玩家信息查询")),
-    iconButton("sp-close", "关闭弹窗", "close", "sp-icon-btn sp-close"));
+    element("button", {
+      id: "sp-close",
+      type: "button",
+      class: "close-btn",
+      "aria-label": "关闭弹窗",
+      title: "关闭弹窗",
+    }, "×"));
   const body = element("div", { class: "sp-body" }, querySection(), compareSection());
   const queryFooter = element("footer", { id: "sp-query-footer", class: "sp-footer" },
     element("span", { id: "sp-selection-label", class: "sp-footer-label" }, "对比列表"),
