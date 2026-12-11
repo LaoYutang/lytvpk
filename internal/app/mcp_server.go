@@ -33,19 +33,28 @@ const (
 	mcpWorkshopResolveTool           = "workshop_resolve"
 	mcpWorkshopEnqueueDownloadsTool  = "workshop_enqueue_downloads"
 	mcpWorkshopGetDownloadStatusTool = "workshop_get_download_status"
+	mcpModListTool                   = "mod_list"
+	mcpModListTagsTool               = "mod_list_tags"
+	mcpModSetEnabledTool             = "mod_set_enabled"
+	mcpModSetTagsTool                = "mod_set_tags"
+	mcpModRenameTool                 = "mod_rename"
 )
 
 type MCPSettings struct {
 	Enabled           bool `json:"enabled"`
 	WorkshopAccess    bool `json:"workshopAccess"`
 	ModDownloadAccess bool `json:"modDownloadAccess"`
+	ModReadAccess     bool `json:"modReadAccess"`
+	ModWriteAccess    bool `json:"modWriteAccess"`
 	Port              int  `json:"port"`
 }
 
-func (settings MCPSettings) withDefaultPort() MCPSettings {
+func (settings MCPSettings) normalized() MCPSettings {
 	if settings.Port < 1 || settings.Port > 65535 {
 		settings.Port = mcpDefaultPort
 	}
+	// A write uses a reference issued through the read permission.
+	settings.ModWriteAccess = settings.ModWriteAccess && settings.ModReadAccess
 	return settings
 }
 
@@ -76,6 +85,9 @@ type mcpRuntime struct {
 	workshopScope         mcpPermissionScope
 	modDownloadScope      mcpPermissionScope
 	modDownloadGeneration string
+	modReadScope          mcpPermissionScope
+	modReadGeneration     string
+	modWriteScope         mcpPermissionScope
 }
 
 type mcpPermissionScope struct {
@@ -97,11 +109,18 @@ func (server *mcpRuntime) resetAccess() {
 	server.scope, server.revoke = context.WithCancel(context.Background())
 	server.workshopScope.reset(server.scope)
 	server.resetModDownloadAccess()
+	server.resetModReadAccess()
+	server.modWriteScope.reset(server.scope)
 }
 
 func (server *mcpRuntime) resetModDownloadAccess() {
 	server.modDownloadScope.reset(server.scope)
 	server.modDownloadGeneration = rand.Text()
+}
+
+func (server *mcpRuntime) resetModReadAccess() {
+	server.modReadScope.reset(server.scope)
+	server.modReadGeneration = rand.Text()
 }
 
 func (server *mcpRuntime) close() {
@@ -117,6 +136,9 @@ type mcpPermissions uint32
 const (
 	mcpWorkshopPermission mcpPermissions = 1 << iota
 	mcpModDownloadPermission
+	mcpModReadPermission
+	mcpModWritePermission
+	mcpAllPermissions = mcpWorkshopPermission | mcpModDownloadPermission | mcpModReadPermission | mcpModWritePermission
 )
 
 type mcpRequestAccess struct {
@@ -124,8 +146,11 @@ type mcpRequestAccess struct {
 	scope                context.Context
 	workshopScope        context.Context
 	modDownloadScope     context.Context
+	modReadScope         context.Context
+	modWriteScope        context.Context
 	workshopClientKey    string
 	modDownloadClientKey string
+	modClientKey         string
 	granted              mcpPermissions
 	usedPermissions      atomic.Uint32
 }
@@ -133,7 +158,9 @@ type mcpRequestAccess struct {
 func (access *mcpRequestAccess) permissionChanged() bool {
 	used := mcpPermissions(access.usedPermissions.Load())
 	return (used&mcpWorkshopPermission != 0 && access.workshopScope.Err() != nil) ||
-		(used&mcpModDownloadPermission != 0 && access.modDownloadScope.Err() != nil)
+		(used&mcpModDownloadPermission != 0 && access.modDownloadScope.Err() != nil) ||
+		(used&mcpModReadPermission != 0 && access.modReadScope.Err() != nil) ||
+		(used&mcpModWritePermission != 0 && access.modWriteScope.Err() != nil)
 }
 
 func mcpWorkshopClientKey(ctx context.Context) string {
@@ -153,6 +180,26 @@ func mcpModDownloadClientKey(ctx context.Context) string {
 	return access.modDownloadClientKey
 }
 
+func mcpModReadClientKey(ctx context.Context) string {
+	return mcpModClientKey(ctx, false)
+}
+
+func mcpModWriteClientKey(ctx context.Context) string {
+	return mcpModClientKey(ctx, true)
+}
+
+func mcpModClientKey(ctx context.Context, write bool) string {
+	access, ok := ctx.Value(mcpAccessKey{}).(*mcpRequestAccess)
+	if !ok || access.granted&mcpModReadPermission == 0 || access.modReadScope.Err() != nil ||
+		access.ctx.Err() != nil || ctx.Err() != nil {
+		return ""
+	}
+	if write && (access.granted&mcpModWritePermission == 0 || access.modWriteScope.Err() != nil) {
+		return ""
+	}
+	return access.modClientKey
+}
+
 func (a *App) GetMCPStatus() MCPStatus {
 	a.mcpMu.Lock()
 	defer a.mcpMu.Unlock()
@@ -162,7 +209,7 @@ func (a *App) GetMCPStatus() MCPStatus {
 func (a *App) mcpStatusLocked() MCPStatus {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	settings := a.mcpSettings.withDefaultPort()
+	settings := a.mcpSettings.normalized()
 	address := mcpListenAddress(settings.Port)
 	if a.mcpRuntime != nil {
 		address = a.mcpRuntime.address
@@ -182,9 +229,9 @@ func (a *App) SetMCPSettings(settings MCPSettings) (MCPStatus, error) {
 	if settings.Port < 0 || settings.Port > 65535 {
 		return a.mcpStatusLocked(), errors.New("MCP 端口必须是 1 到 65535 之间的整数")
 	}
-	settings = settings.withDefaultPort()
+	settings = settings.normalized()
 
-	previous := a.mcpSettings.withDefaultPort()
+	previous := a.mcpSettings.normalized()
 	active := a.mcpRuntime
 	var replacement *mcpRuntime
 	var startErr error
@@ -222,6 +269,12 @@ func (a *App) SetMCPSettings(settings MCPSettings) (MCPStatus, error) {
 		}
 		if settings.ModDownloadAccess != previous.ModDownloadAccess {
 			active.resetModDownloadAccess()
+		}
+		if settings.ModReadAccess != previous.ModReadAccess {
+			active.resetModReadAccess()
+		}
+		if settings.ModWriteAccess != previous.ModWriteAccess {
+			active.modWriteScope.reset(active.scope)
 		}
 	}
 	return a.mcpStatusLocked(), nil
@@ -261,7 +314,7 @@ func (a *App) saveMCPConfigLocked(settings MCPSettings, digest string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	settings = settings.withDefaultPort()
+	settings = settings.normalized()
 	snapshot := a.snapshotConfigLocked()
 	snapshot.MCPSettings = settings
 	snapshot.MCPTokenDigest = digest
@@ -290,7 +343,7 @@ func (a *App) startMCPFromConfig() {
 	a.mcpMu.Lock()
 	defer a.mcpMu.Unlock()
 	if a.mcpSettings.Enabled && a.mcpRuntime == nil && !a.mcpShuttingDown {
-		runtime, err := a.openMCPLocked(a.mcpSettings.withDefaultPort().Port)
+		runtime, err := a.openMCPLocked(a.mcpSettings.normalized().Port)
 		if err != nil {
 			a.mcpError = err.Error()
 			return
@@ -326,7 +379,7 @@ func (a *App) openMCPLocked(port int) (*mcpRuntime, error) {
 	if runtime.handler == nil {
 		// Workshop cursors and image references are shared by both views that expose them.
 		workshop := &workshopMCPTools{app: a}
-		runtime.handler = newMCPHandler(workshop.register, a.registerWorkshopDownloadMCPTools)
+		runtime.handler = newMCPHandler(workshop.register, a.registerWorkshopDownloadMCPTools, a.registerModReadMCPTools, a.registerModWriteMCPTools)
 	}
 	runtime.server = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -365,19 +418,30 @@ func (a *App) stopMCPLocked() {
 	runtime.close()
 }
 
-func newMCPHandler(registerWorkshop, registerModDownload func(*mcp.Server)) http.Handler {
+func newMCPHandler(registerWorkshop, registerModDownload, registerModRead, registerModWrite func(*mcp.Server)) http.Handler {
 	options := &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	}
 	impl := &mcp.Implementation{Name: "lytvpk", Title: "LytVPK", Version: AppVersion}
-	servers := make(map[mcpPermissions]*mcp.Server, 4)
-	for _, permissions := range []mcpPermissions{0, mcpWorkshopPermission, mcpModDownloadPermission, mcpWorkshopPermission | mcpModDownloadPermission} {
-		server := mcp.NewServer(impl, options)
-		if permissions&mcpWorkshopPermission != 0 {
-			registerWorkshop(server)
+	toolGroups := []struct {
+		permission mcpPermissions
+		register   func(*mcp.Server)
+	}{
+		{mcpWorkshopPermission, registerWorkshop},
+		{mcpModDownloadPermission, registerModDownload},
+		{mcpModReadPermission, registerModRead},
+		{mcpModWritePermission, registerModWrite},
+	}
+	servers := make(map[mcpPermissions]*mcp.Server)
+	for permissions := mcpPermissions(0); permissions <= mcpAllPermissions; permissions++ {
+		if permissions&mcpModWritePermission != 0 && permissions&mcpModReadPermission == 0 {
+			continue
 		}
-		if permissions&mcpModDownloadPermission != 0 {
-			registerModDownload(server)
+		server := mcp.NewServer(impl, options)
+		for _, group := range toolGroups {
+			if permissions&group.permission != 0 {
+				group.register(server)
+			}
 		}
 		server.AddReceivingMiddleware(mcpRequestCancellation)
 		servers[permissions] = server
@@ -398,12 +462,16 @@ func newMCPHandler(registerWorkshop, registerModDownload func(*mcp.Server)) http
 
 func mcpMethodPermissions(method string, req mcp.Request) mcpPermissions {
 	if method == "tools/list" {
-		return mcpWorkshopPermission | mcpModDownloadPermission
+		return mcpAllPermissions
 	}
 	if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
 		switch call.Params.Name {
 		case mcpWorkshopResolveTool, mcpWorkshopEnqueueDownloadsTool, mcpWorkshopGetDownloadStatusTool:
 			return mcpModDownloadPermission
+		case mcpModListTool, mcpModListTagsTool:
+			return mcpModReadPermission
+		case mcpModSetEnabledTool, mcpModSetTagsTool, mcpModRenameTool:
+			return mcpModReadPermission | mcpModWritePermission
 		default:
 			return mcpWorkshopPermission
 		}
@@ -437,6 +505,14 @@ func mcpRequestCancellation(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		if permissions&mcpModDownloadPermission != 0 {
 			stop := context.AfterFunc(access.modDownloadScope, cancel)
+			defer stop()
+		}
+		if permissions&mcpModReadPermission != 0 {
+			stop := context.AfterFunc(access.modReadScope, cancel)
+			defer stop()
+		}
+		if permissions&mcpModWritePermission != 0 {
+			stop := context.AfterFunc(access.modWriteScope, cancel)
 			defer stop()
 		}
 		result, err := next(ctx, method, req)
@@ -477,6 +553,8 @@ func (a *App) serveMCP(w http.ResponseWriter, r *http.Request, runtime *mcpRunti
 		scope:             runtime.scope,
 		workshopScope:     runtime.workshopScope.ctx,
 		modDownloadScope:  runtime.modDownloadScope.ctx,
+		modReadScope:      runtime.modReadScope.ctx,
+		modWriteScope:     runtime.modWriteScope.ctx,
 		workshopClientKey: mcpDigest("lytvpk-workshop-client:" + a.mcpTokenDigest),
 	}
 	if a.mcpSettings.WorkshopAccess {
@@ -485,6 +563,13 @@ func (a *App) serveMCP(w http.ResponseWriter, r *http.Request, runtime *mcpRunti
 	if a.mcpSettings.ModDownloadAccess {
 		access.granted |= mcpModDownloadPermission
 		access.modDownloadClientKey = mcpDigest("lytvpk-mod-download-client:" + a.mcpTokenDigest + ":" + runtime.modDownloadGeneration)
+	}
+	if a.mcpSettings.ModReadAccess {
+		access.granted |= mcpModReadPermission
+		access.modClientKey = mcpDigest("lytvpk-mod-client:" + a.mcpTokenDigest + ":" + runtime.modReadGeneration)
+		if a.mcpSettings.ModWriteAccess {
+			access.granted |= mcpModWritePermission
+		}
 	}
 	a.mcpMu.Unlock()
 

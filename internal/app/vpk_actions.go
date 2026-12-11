@@ -53,11 +53,21 @@ func (a *App) GetVPKPreviewImage(filePath string) string {
 func (a *App) ToggleVPKFile(filePath string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	_, err := a.setVPKEnabledLocked(filePath, nil, func(src, dst string) error {
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			return err
+		}
+		return a.moveVPKWithSidecars(src, dst)
+	})
+	return err
+}
 
+// A nil target preserves the desktop toggle; an explicit target is idempotent.
+func (a *App) setVPKEnabledLocked(filePath string, target *bool, move func(string, string) error) (string, error) {
 	// 从缓存中获取文件信息
 	cached, ok := a.vpkCache.Load(filePath)
 	if !ok {
-		return fmt.Errorf("文件未找到: %s", filePath)
+		return "", fmt.Errorf("文件未找到: %s", filePath)
 	}
 
 	cache := cached.(*VPKFileCache)
@@ -65,24 +75,18 @@ func (a *App) ToggleVPKFile(filePath string) error {
 
 	// workshop文件不能直接启用/禁用
 	if vpkFile.Location == "workshop" {
-		return fmt.Errorf("workshop 文件需要先转移才能启用/禁用")
+		return "", fmt.Errorf("workshop 文件需要先转移才能启用/禁用")
+	}
+	if target != nil && vpkFile.Enabled == *target {
+		return filePath, nil
 	}
 
 	var newPath string
-	var err error
 
 	if vpkFile.Enabled && vpkFile.Location == "root" {
 		// 禁用文件：从root移动到disabled目录
 		disabledDir := filepath.Join(a.rootDir, "disabled")
-		os.MkdirAll(disabledDir, 0755)
-
 		newPath = filepath.Join(disabledDir, vpkFile.Name)
-		err = os.Rename(vpkFile.Path, newPath)
-		if err != nil {
-			return err
-		}
-		// 同步移动同名图片
-		a.handleSidecarFile(vpkFile.Path, newPath, "move")
 
 		// 更新文件信息
 		vpkFile.Path = newPath
@@ -92,12 +96,6 @@ func (a *App) ToggleVPKFile(filePath string) error {
 	} else if !vpkFile.Enabled && vpkFile.Location == "disabled" {
 		// 启用文件：从disabled移动回root目录
 		newPath = filepath.Join(a.rootDir, vpkFile.Name)
-		err = os.Rename(vpkFile.Path, newPath)
-		if err != nil {
-			return err
-		}
-		// 同步移动同名图片
-		a.handleSidecarFile(vpkFile.Path, newPath, "move")
 
 		// 更新文件信息
 		vpkFile.Path = newPath
@@ -105,7 +103,10 @@ func (a *App) ToggleVPKFile(filePath string) error {
 		vpkFile.Location = "root"
 
 	} else {
-		return fmt.Errorf("无效的文件状态转换")
+		return "", fmt.Errorf("无效的文件状态转换")
+	}
+	if err := move(filePath, newPath); err != nil {
+		return "", err
 	}
 
 	// 删除旧路径的缓存
@@ -117,6 +118,14 @@ func (a *App) ToggleVPKFile(filePath string) error {
 
 	log.Printf("文件已移动: %s -> %s", filePath, newPath)
 
+	return newPath, nil
+}
+
+func (a *App) moveVPKWithSidecars(src, dst string) error {
+	if err := os.Rename(src, dst); err != nil {
+		return err
+	}
+	a.handleSidecarFile(src, dst, "move")
 	return nil
 }
 
@@ -170,9 +179,13 @@ func (a *App) ToggleVPKVisibility(filePath string) (string, error) {
 func (a *App) SetVPKTags(filePath string, primaryTag string, secondaryTags []string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	_, err := a.setVPKTagsLocked(filePath, primaryTag, secondaryTags, a.moveVPKToUnusedPath)
+	return err
+}
 
+func (a *App) setVPKTagsLocked(filePath string, primaryTag string, secondaryTags []string, move func(string, string) error) (string, error) {
 	if _, err := os.Stat(filePath); err != nil {
-		return err
+		return "", err
 	}
 
 	filename := filepath.Base(filePath)
@@ -218,18 +231,12 @@ func (a *App) SetVPKTags(filePath string, primaryTag string, secondaryTags []str
 	newPath := filepath.Join(dir, newFilename)
 
 	if newPath == filePath {
-		return nil
+		return filePath, nil
 	}
 
-	if _, err := os.Stat(newPath); err == nil {
-		return fmt.Errorf("目标文件已存在: %s", newFilename)
+	if err := move(filePath, newPath); err != nil {
+		return "", err
 	}
-
-	if err := os.Rename(filePath, newPath); err != nil {
-		return err
-	}
-	// 同步重命名同名图片
-	a.handleSidecarFile(filePath, newPath, "move")
 
 	// Update cache
 	// 如果是清除标签操作（len(allTags) == 0），则不复用旧缓存，而是强制重新解析
@@ -250,16 +257,30 @@ func (a *App) SetVPKTags(filePath string, primaryTag string, secondaryTags []str
 	} else {
 		// 缓存未命中，或者清除了标签需要重新探测内容
 		a.processVPKFileWithCache(newPath)
+		if reparsed, ok := a.vpkCache.Load(newPath); loaded && ok {
+			reparsed.(*VPKFileCache).mcpIdentity = cachedVal.(*VPKFileCache).mcpIdentity
+		}
 	}
 
 	a.updateCompletedDownloadTaskPath(filePath, newPath)
-	return nil
+	return newPath, nil
 }
 
 // RenameVPKFile 重命名VPK文件
 func (a *App) RenameVPKFile(filePath string, newFilename string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.renameVPKFileLocked(filePath, newFilename, a.moveVPKToUnusedPath)
+}
+
+func (a *App) moveVPKToUnusedPath(src, dst string) error {
+	if _, err := os.Stat(dst); err == nil {
+		return fmt.Errorf("目标文件已存在: %s", filepath.Base(dst))
+	}
+	return a.moveVPKWithSidecars(src, dst)
+}
+
+func (a *App) renameVPKFileLocked(filePath string, newFilename string, move func(string, string) error) (string, error) {
 	// 尝试保留自定义标签
 	oldName := filepath.Base(filePath)
 	pTag, sTags, _, oldHasTags := parser.ParseFilenameTags(oldName)
@@ -305,17 +326,9 @@ func (a *App) RenameVPKFile(filePath string, newFilename string) (string, error)
 		return "", err
 	}
 
-	// Check if target exists
-	if _, err := os.Stat(newPath); err == nil {
-		return "", fmt.Errorf("目标文件已存在: %s", finalFilename)
-	}
-
-	err := os.Rename(filePath, newPath)
-	if err != nil {
+	if err := move(filePath, newPath); err != nil {
 		return "", err
 	}
-	// 同步重命名同名图片
-	a.handleSidecarFile(filePath, newPath, "move")
 
 	// 更新缓存
 	if cached, ok := a.vpkCache.Load(filePath); ok {
