@@ -47,14 +47,17 @@ function configurationPrompt(url, token) {
     "请求头 Authorization: Bearer " + token,
     "仅把令牌写入客户端本机配置或密钥存储。不要回显令牌、记录到日志，或将令牌发送到上述本机端点之外。",
     "",
-    "如果服务尚未启用，请让我在 LytVPK 的设置 → AI 工具中开启 MCP 服务。创意工坊访问和 MOD 下载权限可按需分别开启。",
+    "如果服务尚未启用，请让我在 LytVPK 的设置 → AI 工具中开启 MCP 服务。创意工坊访问、MOD 下载和本地 MOD 权限按需开启。",
     "连接后调用 tools/list。开启创意工坊访问时，核对 workshop_list_filters、workshop_search、workshop_get_item 和 workshop_get_images。",
     "开启 MOD 下载时，核对 workshop_resolve、workshop_enqueue_downloads 和 workshop_get_download_status。",
+    "开启查看本地 MOD 时，核对 mod_list 和 mod_list_tags。开启修改本地 MOD 时，核对 mod_set_enabled、mod_set_tags 和 mod_rename。",
     "本次配置只汇报连接和工具发现结果。",
     "",
     "处理下载请求时，先用 workshop_resolve 的 items 提交工坊链接或 ID，列出可下载项及不可下载的原因。如果下载可能替换已有 MOD，请先说明涉及哪些条目，并请我确认是否允许替换。",
     "等我在对话中明确确认要下载的条目后，再调用 workshop_enqueue_downloads。提交本批解析返回的 resolve_id 和本批确认下载的 workshop_ids。只将我明确同意替换的已选条目填入 replace_workshop_ids。",
     "用 workshop_get_download_status 的 task_ids 查询指定任务的状态、进度和失败原因。",
+    "",
+    "修改本地 MOD 前，先通过 mod_list 获取库内 ID，列出具体 MOD 和拟执行的修改。等我在对话中明确确认后，只对确认的 ID 执行修改，并传入 confirmed: true。",
   ].join("\n");
 }
 
@@ -102,6 +105,8 @@ export function appendAIToolsPanel(layout, { isCurrentRender, showNotification }
   const permissionControls = Object.entries({
     workshopAccess: permissionCard("workshop", "创意工坊访问", "搜索、筛选和排序公开的 L4D2 工坊内容，查看详情与预览图。"),
     modDownloadAccess: permissionCard("mod-download", "MOD 下载", "解析工坊链接和合集、添加下载任务，查看进度与失败原因。"),
+    modReadAccess: permissionCard("mod-read", "查看本地 MOD", "查看已缓存的 MOD 列表、详情和标签。"),
+    modWriteAccess: permissionCard("mod-write", "修改本地 MOD", "启用、禁用、改名或编辑本地 MOD 标签。需先开启「查看本地 MOD」。"),
   });
   for (const [, { card: permission }] of permissionControls) permissionList.append(permission);
   permissions.append(permissionsHeading, permissionList);
@@ -215,9 +220,10 @@ export function appendAIToolsPanel(layout, { isCurrentRender, showNotification }
     enabled.disabled = !editable;
     toggle.classList.toggle("toggle-switch-disabled", !editable);
     for (const [key, { card: permission, checkbox }] of permissionControls) {
-      checkbox.checked = settings?.[key] === true;
-      checkbox.disabled = !editable || !enabled.checked;
-      permission.dataset.disabled = String(!enabled.checked);
+      const canUsePermission = key !== "modWriteAccess" || settings?.modReadAccess === true;
+      checkbox.checked = canUsePermission && settings?.[key] === true;
+      checkbox.disabled = !editable || !enabled.checked || !canUsePermission;
+      permission.dataset.disabled = String(!enabled.checked || !canUsePermission);
     }
     card.setAttribute("aria-busy", String(busy));
 
@@ -292,6 +298,7 @@ export function appendAIToolsPanel(layout, { isCurrentRender, showNotification }
       enabled: enabled.checked,
     };
     for (const [key, { checkbox }] of permissionControls) settings[key] = checkbox.checked;
+    settings.modWriteAccess = settings.modReadAccess && settings.modWriteAccess;
     return run(() => applySettings(settings), "保存 MCP 设置失败");
   }
   enabled.addEventListener("change", saveSettings);

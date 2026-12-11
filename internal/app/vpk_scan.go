@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -318,6 +319,7 @@ func scanVPKFile(filePath string, options vpkScanOptions, cached *VPKFileCache) 
 		MetaSize:       metaSize,
 		MetaWorkshopID: metaWorkshopID,
 		CachedAt:       time.Now(),
+		mcpIdentity:    rand.Text(),
 	}
 	log.Printf("已解析并缓存: %s", filepath.Base(filePath))
 	return cache, nil
@@ -383,6 +385,10 @@ func (a *App) GetVPKFiles() []VPKFile {
 func (a *App) SearchVPKFiles(query string, primaryTag string, secondaryTags []string) []VPKFile {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	return a.searchVPKFilesLocked(query, primaryTag, secondaryTags)
+}
+
+func (a *App) searchVPKFilesLocked(query string, primaryTag string, secondaryTags []string) []VPKFile {
 	result := make([]VPKFile, 0)
 	query = strings.ToLower(query)
 

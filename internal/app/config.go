@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	configMigrationVersion       = 10
+	configMigrationVersion       = 11
 	localStorageMigrationVersion = 2
 )
 
@@ -145,8 +145,8 @@ func (a *App) loadConfig() {
 	a.ignoredVersion = config.IgnoredVersion
 	a.lastUpdateCheckTime = config.LastUpdateCheckTime
 	a.snapshotDirectory = strings.TrimSpace(config.SnapshotDirectory)
-	// Missing switches in older settings, including MOD download, default to false.
-	a.mcpSettings = config.MCPSettings.withDefaultPort()
+	// New MCP permissions use false when missing from older settings.
+	a.mcpSettings = config.MCPSettings.normalized()
 	a.mcpTokenDigest = normalizeMCPTokenDigest(config.MCPTokenDigest)
 	if config.WindowState != nil && config.WindowState.Width > 0 && config.WindowState.Height > 0 {
 		a.windowState = *config.WindowState
@@ -230,7 +230,7 @@ func (a *App) snapshotConfigLocked() ConfigFile {
 		LastUpdateCheckTime:            a.lastUpdateCheckTime,
 		WindowState:                    windowState,
 		SnapshotDirectory:              a.snapshotDirectory,
-		MCPSettings:                    a.mcpSettings.withDefaultPort(),
+		MCPSettings:                    a.mcpSettings.normalized(),
 		MCPTokenDigest:                 a.mcpTokenDigest,
 		MigrationVersion:               a.migrationVersion,
 	}
@@ -251,7 +251,7 @@ func (a *App) writeConfigFile(config ConfigFile) error {
 	config.WorkshopPreferredIP = &preferredIP
 	config.WorkshopFixedIP = &fixedIP
 	config.WorkshopIPOperator = a.workshopIPOperator
-	config.MCPSettings = a.mcpSettings.withDefaultPort()
+	config.MCPSettings = a.mcpSettings.normalized()
 	config.MCPTokenDigest = a.mcpTokenDigest
 	if config.MigrationVersion < a.migrationVersion {
 		config.MigrationVersion = a.migrationVersion

@@ -59,6 +59,7 @@ type VPKFileCache struct {
 	MetaSize       int64
 	MetaWorkshopID string // 原始 meta 身份；与文件名/URL 后备身份分开缓存
 	CachedAt       time.Time
+	mcpIdentity    string
 }
 
 // App struct
