@@ -75,6 +75,43 @@ func TestSpeedTestCandidatesUseRecommendationsAndOrdinaryRank(t *testing.T) {
 	}
 }
 
+func TestManualTagExcludedBeforeLatencyAndDownload(t *testing.T) {
+	options := []IPOption{
+		{IP: "192.0.2.1", Recommend: "手动"},
+		{IP: "192.0.2.2", Recommend: "手动,移动"},
+		{IP: "192.0.2.3", Recommend: "移动"},
+		{IP: "::ffff:192.0.2.3", Recommend: "联通, 手动 "},
+		{IP: "192.0.2.4", Recommend: "非手动,手动线路"},
+	}
+	for _, operator := range []string{"", "移动"} {
+		ping := func(_ context.Context, ip string) (time.Duration, error) {
+			if ip != "192.0.2.4" {
+				t.Errorf("manual IP reached latency check: %s", ip)
+			}
+			return time.Millisecond, nil
+		}
+		download := func(_ context.Context, ip string) (float64, error) {
+			if ip != "192.0.2.4" {
+				t.Errorf("manual IP reached download: %s", ip)
+			}
+			return 5, nil
+		}
+		best, speed := selectBestIP(t.Context(), options, operator, ping, download)
+		if best != "192.0.2.4" || speed != 5 {
+			t.Fatalf("operator %q: best=%q speed=%v", operator, best, speed)
+		}
+		best, speed = selectBestIP(t.Context(), options, operator, ping, func(_ context.Context, ip string) (float64, error) {
+			if ip != "192.0.2.4" {
+				t.Errorf("manual IP used as fallback: %s", ip)
+			}
+			return 0, errors.New("offline")
+		})
+		if best != "" || speed != 0 {
+			t.Fatalf("unexpected fallback: ip=%q speed=%v", best, speed)
+		}
+	}
+}
+
 func TestSpeedWorkersFillFreeSlotAndStartIndependentTimeouts(t *testing.T) {
 	type start struct {
 		ip       string

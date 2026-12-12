@@ -409,6 +409,21 @@ test("a candidate choice immediately applies its pair while opening and closing 
   assert.equal(h.optionCalls, 1);
 });
 
+test("a manual-only recommendation stays selectable as a fixed IP", async () => {
+  const h = await mount({
+    GetWorkshopIPOptions: async () => [{ ip: "192.0.2.9", category: "保留线路", recommend: "手动,移动" }],
+  });
+  await choose(h.form, "fixed");
+  await trigger(h.form).click();
+  const candidate = menu(h.form).querySelector(".settings-ip-option");
+  assert.match(candidate.textContent, /保留线路/);
+  assert.equal(candidate.disabled, false);
+  await candidate.click();
+  await settle();
+  assert.deepEqual(writes, [{ enabled: true, fixedIP: "192.0.2.9", operator: "" }]);
+  assert.equal(input(h.form).value, "192.0.2.9");
+});
+
 test("the fixed candidate menu opens on the roomier side and limits height to the panel", async () => {
   persisted.fixedIP = "192.0.2.9";
   const h = await mount();
