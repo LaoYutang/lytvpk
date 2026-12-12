@@ -20,12 +20,25 @@ const (
 	uncategorizedIPCategory = "未分类"
 	builtinIPCategory       = "内置"
 	customIPCategory        = "自定义"
+	manualIPTag             = "手动"
 )
 
 type IPOption struct {
 	IP        string `json:"ip"`
 	Category  string `json:"category"`
 	Recommend string `json:"recommend,omitempty"`
+}
+
+func (option IPOption) hasRecommendTag(tag string) bool {
+	if tag == "" {
+		return false
+	}
+	for name := range strings.SplitSeq(option.Recommend, ",") {
+		if strings.TrimSpace(name) == tag {
+			return true
+		}
+	}
+	return false
 }
 
 // Embedded Steam CDN IP list (Fallback)
@@ -205,10 +218,13 @@ type IPSelector struct {
 	ipOptionsLoad       *ipOptionsLoad
 	ipOptionsError      error
 	ipCategories        map[string]string
+	manualOnlyIPs       map[string]bool
 	mu                  sync.RWMutex
 }
 
 var GlobalIPSelector = &IPSelector{}
+
+var errManualOnlyIP = errors.New("该 IP 仅供手动选择")
 
 // SetAPILine keeps existing best/fixed choices and prevents an in-progress
 // selection from saving a result from the previous line.
@@ -276,13 +292,17 @@ func (s *IPSelector) applySettingsLocked(enabled bool, fixedIP, operator string)
 		return
 	}
 	if operator != s.operator || (fixedIP == "" && fixedIP != s.fixedIP) {
-		s.cachedBestIP = ""
-		s.cachedBestCategory = ""
-		s.cachedSpeed = 0
-		s.lastCheck = time.Time{}
+		s.clearCachedBestIPLocked()
 	}
 	s.disabled, s.fixedIP, s.operator = disabled, fixedIP, operator
 	s.invalidateSelectionLocked()
+}
+
+func (s *IPSelector) clearCachedBestIPLocked() {
+	s.cachedBestIP = ""
+	s.cachedBestCategory = ""
+	s.cachedSpeed = 0
+	s.lastCheck = time.Time{}
 }
 
 func (s *IPSelector) invalidateSelectionLocked() {
@@ -428,13 +448,19 @@ func (s *IPSelector) getIPOptionsContext(ctx context.Context, fetcher func(conte
 	if err == nil && len(options) == 0 {
 		err = NewAPIRequestError(line, fmt.Errorf("IP pool returned no valid entries"))
 	}
+
+	s.mu.Lock()
 	if ctx.Err() != nil {
 		options, err = nil, ctx.Err()
 	} else if err != nil {
 		options = defaultIPOptions()
+		// A failed refresh must not re-enable a known manual-only IP via the built-in pool.
+		for i := range options {
+			if s.manualOnlyIPs[options[i].IP] {
+				options[i].Recommend = manualIPTag
+			}
+		}
 	}
-
-	s.mu.Lock()
 	load.options, load.err = cloneIPOptions(options), err
 	if generation == s.ipOptionsGeneration && s.ipOptionsLoad == load {
 		if ctx.Err() == nil {
@@ -452,12 +478,16 @@ func (s *IPSelector) setIPOptionsLocked(options []IPOption) {
 	s.ipOptions = cloneIPOptions(options)
 	s.ipOptionsLoaded = len(options) > 0
 	s.ipCategories = make(map[string]string, len(options))
+	s.manualOnlyIPs = make(map[string]bool)
 	for _, option := range options {
-		if _, exists := s.ipCategories[option.IP]; !exists {
-			s.ipCategories[option.IP] = option.Category
+		s.ipCategories[option.IP] = option.Category
+		if option.hasRecommendTag(manualIPTag) {
+			s.manualOnlyIPs[option.IP] = true
 		}
 	}
-	if s.cachedBestIP != "" && s.cachedBestCategory == "" {
+	if s.manualOnlyIPs[s.cachedBestIP] {
+		s.clearCachedBestIPLocked()
+	} else if s.cachedBestIP != "" && s.cachedBestCategory == "" {
 		s.cachedBestCategory = s.categoryForIPLocked(s.cachedBestIP)
 	}
 }
@@ -519,11 +549,16 @@ func (s *IPSelector) beginSelectionLocked(ctx context.Context) *ipSelection {
 	return selection
 }
 
+// A retry from the settings page can refresh the pool while probes are queued.
+func (s *IPSelector) isManualOnly(ip string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.manualOnlyIPs[ip]
+}
+
 func (s *IPSelector) executeSelection(selection *ipSelection) (IPOption, error) {
 	candidates, _ := s.getCurrentIPOptions(selection.ctx)
-	ip, speed := selectBestIP(selection.ctx, candidates, selection.operator, pingIP, func(ctx context.Context, ip string) (float64, error) {
-		return testDownloadSpeed(ctx, ip, steamCDNSpeedTestURL)
-	})
+	ip, speed := selectBestIP(selection.ctx, candidates, selection.operator, s.pingIP, s.testDownloadSpeed)
 	return s.finishSelection(selection, ip, speed)
 }
 
@@ -538,6 +573,9 @@ func (s *IPSelector) finishSelection(selection *ipSelection, ip string, speed fl
 	}
 	if err := selection.ctx.Err(); err != nil {
 		return IPOption{}, err
+	}
+	if s.manualOnlyIPs[ip] {
+		return IPOption{}, errManualOnlyIP
 	}
 	if ip == "" {
 		return IPOption{}, errors.New("所有候选节点测速均失败，请重试")

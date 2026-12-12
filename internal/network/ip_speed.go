@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
@@ -21,22 +20,13 @@ const (
 	ipSampleSize         = 512 * 1024
 )
 
-func recommendedForOperator(recommend, operator string) bool {
-	if operator == "" {
-		return false
-	}
-	for _, name := range strings.Split(recommend, ",") {
-		if strings.TrimSpace(name) == operator {
-			return true
-		}
-	}
-	return false
-}
-
 func selectBestIP(ctx context.Context, options []IPOption, operator string, ping func(context.Context, string) (time.Duration, error), download func(context.Context, string) (float64, error)) (string, float64) {
 	var recommended, ordinary []string
 	for _, option := range normalizeIPOptions(options) {
-		if recommendedForOperator(option.Recommend, operator) {
+		if option.hasRecommendTag(manualIPTag) {
+			continue
+		}
+		if option.hasRecommendTag(operator) {
 			recommended = append(recommended, option.IP)
 		} else {
 			ordinary = append(ordinary, option.IP)
@@ -82,7 +72,10 @@ func fastestByLatency(ctx context.Context, ips []string, limit int, ping func(co
 	return ranked
 }
 
-func pingIP(ctx context.Context, ip string) (time.Duration, error) {
+func (s *IPSelector) pingIP(ctx context.Context, ip string) (time.Duration, error) {
+	if s.isManualOnly(ip) {
+		return 0, errManualOnlyIP
+	}
 	start := time.Now()
 	dialer := net.Dialer{Timeout: 1500 * time.Millisecond}
 	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip, "80"))
@@ -129,7 +122,10 @@ func fastestByDownload(ctx context.Context, ips []string, download func(context.
 	return bestIP, bestSpeed
 }
 
-func testDownloadSpeed(ctx context.Context, ip, downloadURL string) (float64, error) {
+func (s *IPSelector) testDownloadSpeed(ctx context.Context, ip string) (float64, error) {
+	if s.isManualOnly(ip) {
+		return 0, errManualOnlyIP
+	}
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -144,7 +140,7 @@ func testDownloadSpeed(ctx context.Context, ip, downloadURL string) (float64, er
 		DisableCompression:    true,
 	}
 	defer transport.CloseIdleConnections()
-	return measureIPDownload(ctx, &http.Client{Transport: transport}, downloadURL)
+	return measureIPDownload(ctx, &http.Client{Transport: transport}, steamCDNSpeedTestURL)
 }
 
 func measureIPDownload(ctx context.Context, client *http.Client, downloadURL string) (float64, error) {

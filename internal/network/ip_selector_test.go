@@ -101,14 +101,101 @@ func TestGetIPOptionsUsesProcessCache(t *testing.T) {
 	}
 }
 
+func beginTestIPSelection(t *testing.T, selector *IPSelector) *ipSelection {
+	t.Helper()
+	selector.mu.Lock()
+	defer selector.mu.Unlock()
+	return selector.beginSelectionLocked(t.Context())
+}
+
+func TestRetestManualOnlyPoolClearsAutomaticResultAndKeepsFixedChoice(t *testing.T) {
+	const ip = "127.0.0.42"
+	selector := &IPSelector{}
+	selector.ApplySettings(true, "", "移动")
+	selector.SetIPOptions([]IPOption{{IP: ip, Category: "原线路"}})
+	previous := beginTestIPSelection(t, selector)
+	if _, err := selector.finishSelection(previous, ip, 7); err != nil {
+		t.Fatal(err)
+	}
+
+	// Load the refreshed pool inside the retest callback, before any network I/O.
+	best, err := selector.RetestBestIP(t.Context(), func() {
+		selector.getIPOptions(func() ([]IPOption, error) {
+			return decodeIPOptions(strings.NewReader(`[
+				{"ip":"127.0.0.42","category":"保留线路","recommend":"移动"},
+				{"ip":"::ffff:127.0.0.42","recommend":" 手动 "}
+			]`))
+		})
+	})
+	if err == nil || best.IP != "" || selector.GetIPOptionsError() != nil || selector.IsSelecting() {
+		t.Fatalf("all-manual pool: best=%+v err=%v pool error=%v", best, err, selector.GetIPOptionsError())
+	}
+	if selector.GetCachedBestIP() != "" || selector.GetCachedBestIPOption() != (IPOption{}) ||
+		selector.cachedBestCategory != "" || selector.GetCachedSpeed() != 0 || !selector.lastCheck.IsZero() {
+		t.Fatal("manual-only result survived in the automatic cache")
+	}
+	if got := selector.GetBestIP("unused"); got != "" {
+		t.Fatalf("automatic selection fell back to %q", got)
+	}
+
+	options := selector.getIPOptions(func() ([]IPOption, error) {
+		t.Fatal("valid manual pool was not cached")
+		return nil, nil
+	})
+	if len(options) != 1 || options[0].IP != ip || options[0].Recommend != "移动,手动" {
+		t.Fatalf("manual option missing after refresh: %+v", options)
+	}
+	selector.SetFixedIP(ip)
+	selector.SetIPOptions(options)
+	if selector.GetBestIP("unused") != ip || selector.GetCachedBestIPOption().Category != "保留线路" {
+		t.Fatal("manual tag interfered with fixed selection")
+	}
+}
+
+func TestManualRefreshRejectsInFlightWinner(t *testing.T) {
+	const ip = "127.0.0.42"
+	selector := &IPSelector{}
+	selector.SetIPOptions([]IPOption{{IP: ip}})
+	selection := beginTestIPSelection(t, selector)
+	selector.SetIPOptions([]IPOption{{IP: ip, Recommend: "移动,手动"}})
+	if _, err := selector.pingIP(selection.ctx, ip); !errors.Is(err, errManualOnlyIP) {
+		t.Fatalf("queued latency check ignored refresh: %v", err)
+	}
+	if _, err := selector.testDownloadSpeed(selection.ctx, ip); !errors.Is(err, errManualOnlyIP) {
+		t.Fatalf("queued download ignored refresh: %v", err)
+	}
+	if _, err := selector.finishSelection(selection, ip, 9); !errors.Is(err, errManualOnlyIP) || selector.GetCachedBestIP() != "" {
+		t.Fatal("stale winner restored a manual-only address")
+	}
+	selector.SetIPOptions([]IPOption{{IP: ip, Recommend: "移动"}})
+	selection = beginTestIPSelection(t, selector)
+	if _, err := selector.finishSelection(selection, ip, 9); err != nil || selector.GetCachedBestIP() != ip {
+		t.Fatal("removing the manual tag did not restore eligibility")
+	}
+}
+
+func TestBuiltinFallbackKeepsKnownManualTag(t *testing.T) {
+	selector := &IPSelector{}
+	ip := defaultSteamCDNIPs[0]
+	selector.SetIPOptions([]IPOption{{IP: ip, Recommend: "手动,电信"}})
+	selector.SetAPILine(APILineBackup)
+	options := selector.getIPOptions(func() ([]IPOption, error) {
+		return nil, errors.New("offline")
+	})
+	if len(options) != len(defaultSteamCDNIPs) || options[0].IP != ip || !options[0].hasRecommendTag("手动") {
+		t.Fatalf("fallback lost manual restriction or hid the entry: %+v", options)
+	}
+	if options[1].hasRecommendTag("手动") {
+		t.Fatal("unrelated built-in IP was excluded")
+	}
+}
+
 func TestRetestRefreshesCurrentLineAndReservesSelectionBeforeCallback(t *testing.T) {
 	selector := &IPSelector{}
 	selector.ApplySettings(true, "", "联通")
 	selector.SetAPILine(APILineBackup)
 	selector.SetIPOptions([]IPOption{{IP: "203.0.113.1", Category: "上次成功"}})
-	selector.mu.Lock()
-	previous := selector.beginSelectionLocked(context.Background())
-	selector.mu.Unlock()
+	previous := beginTestIPSelection(t, selector)
 	best, err := selector.finishSelection(previous, "203.0.113.1", 7)
 	if err != nil {
 		t.Fatal(err)
@@ -134,11 +221,7 @@ func TestSelectionOnlyUpdatesSuccessfulCurrentSettings(t *testing.T) {
 	selector := &IPSelector{}
 	selector.ApplySettings(true, "", "电信")
 	selector.SetIPOptions([]IPOption{{IP: "203.0.113.1", Category: "上次成功"}})
-	start := func() *ipSelection {
-		selector.mu.Lock()
-		defer selector.mu.Unlock()
-		return selector.beginSelectionLocked(context.Background())
-	}
+	start := func() *ipSelection { return beginTestIPSelection(t, selector) }
 
 	best, err := selector.finishSelection(start(), "203.0.113.1", 7)
 	if err != nil {
