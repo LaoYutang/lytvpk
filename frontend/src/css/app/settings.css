@@ -566,9 +566,12 @@ html.dark-mode .setting-indent {
   width: 100%;
 }
 
+#settings-panel-network {
+  --settings-control-height: 32px;
+  --settings-dropdown-width: 108px;
+}
+
 .settings-ip-mode-section {
-  --ip-child-control-height: 32px;
-  --ip-child-dropdown-width: 108px;
   --ip-child-address-width: 120px;
   margin-top: var(--spacing-4);
 }
@@ -670,24 +673,34 @@ html.dark-mode .setting-indent {
   padding-top: 0;
 }
 
-.settings-ip-child-row .single-select-dropdown {
-  flex: 0 1 var(--ip-child-dropdown-width);
-  width: var(--ip-child-dropdown-width);
+#settings-panel-network .single-select-dropdown {
+  flex: 0 1 var(--settings-dropdown-width);
+  width: var(--settings-dropdown-width);
   max-width: 100%;
-  height: var(--ip-child-control-height);
+  height: var(--settings-control-height);
 }
 
-.settings-ip-child-row .select-trigger,
+#settings-panel-network .select-trigger,
 .settings-ip-child-row .form-input {
-  height: var(--ip-child-control-height);
-  min-height: var(--ip-child-control-height);
-  max-height: var(--ip-child-control-height);
+  height: var(--settings-control-height);
+  min-height: var(--settings-control-height);
+  max-height: var(--settings-control-height);
   font-family: inherit;
   font-size: 13px;
 }
 
-.settings-ip-child-row .select-trigger {
+#settings-panel-network .select-trigger {
   padding-inline: 10px 23px;
+}
+
+/* The shared menu positioner caps the full list to the available panel space. */
+.settings-dropdown .select-menu {
+  max-height: none;
+}
+
+.settings-dropdown .settings-menu-up {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 
 .settings-ip-child-row .form-input {
@@ -705,7 +718,7 @@ html.dark-mode .setting-indent {
 }
 
 .settings-ip-mode-section .settings-ip-child-row .btn-ghost {
-  min-height: var(--ip-child-control-height);
+  min-height: var(--settings-control-height);
   padding: 0 var(--spacing-2);
   border-color: var(--border-light);
   box-shadow: none;
@@ -718,10 +731,8 @@ html.dark-mode .settings-ip-mode-section .settings-ip-child-row .btn-ghost,
   border-color: var(--border-strong);
 }
 
-.settings-ip-operator-dropdown .select-trigger:focus-visible,
-.settings-ip-option-dropdown .select-trigger:focus-visible,
-.settings-ip-operator-dropdown .select-option:focus-visible,
-.settings-ip-option-dropdown .select-option:focus-visible {
+#settings-panel-network .select-trigger:focus-visible,
+#settings-panel-network .select-option:focus-visible {
   outline: 2px solid var(--primary) !important;
   outline-offset: -2px;
 }

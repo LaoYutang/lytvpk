@@ -123,8 +123,9 @@ const hooks = registerHooks({
     return nextResolve(specifier, context);
   },
 });
-const { initConfig, getConfig } = await import(configURL);
+const { initConfig, getConfig, saveConfig, updateConfigCache } = await import(configURL);
 const { appendPreferredIPSettings, normalizeFixedIP } = await import("../src/js/features/settings/preferred-ip.js");
+const { appendDownloadLimitSettings } = await import("../src/js/features/settings/download-limit.js");
 hooks.deregister();
 
 let persisted;
@@ -918,6 +919,137 @@ test("the themed operator list preserves selection and supports keyboard navigat
   await choose(h.form, "fixed");
   assert.equal(popup.classList.contains("hidden"), true);
   assert.equal(autoTools(h.form).hidden, true);
+});
+
+async function mountDownloadSettings() {
+  const h = await mount();
+  h.panel.classList.add("settings-panel");
+  appendDownloadLimitSettings(h.container, {
+    isCurrentRender: () => h.container.isConnected,
+    showNotification: (...args) => notifications.push(args),
+    showError: (error) => notifications.push([error, "error"]),
+  });
+  const button = h.panel.querySelector("#settings-max-concurrent-downloads");
+  const popup = h.panel.querySelector("#settings-max-concurrent-downloads-menu");
+  assert.ok(button && popup, "the download setting must render a dropdown trigger and a separate listbox");
+  const options = popup.querySelectorAll('[role="option"]');
+  function checkCount(count) {
+    assert.equal(button.value, String(count));
+    assert.equal(button.querySelector("#settings-max-concurrent-downloads-value").textContent, `${count} 个`);
+    for (const option of options) {
+      const selected = option.dataset.value === String(count);
+      assert.equal(option.getAttribute("aria-selected"), String(selected));
+      assert.equal(option.classList.contains("active"), selected);
+    }
+  }
+  return { ...h, button, popup, options, checkCount };
+}
+
+test("download count shares the operator dropdown and saves numeric preferences without changing the operator", async () => {
+  const saved = [];
+  globalThis.__preferredIPTest.SaveAppConfig = async (config) => saved.push(structuredClone(config));
+  const stale = getConfig();
+  const h = await mountDownloadSettings();
+  const { button, popup, options } = h;
+  assert.equal(button.tagName, "button");
+  assert.equal(button.classList.contains("select-trigger"), true);
+  assert.equal(button.closest(".single-select-dropdown").contains(popup), true);
+  assert.equal(popup.classList.contains("select-menu"), true);
+  assert.equal(popup.getAttribute("role"), "listbox");
+  assert.equal(button.getAttribute("aria-controls"), popup.id);
+  assert.equal(button.getAttribute("aria-labelledby"), "settings-download-limit-label settings-max-concurrent-downloads-value");
+  assert.equal(h.panel.querySelector("#" + popup.getAttribute("aria-labelledby")).textContent, "同时下载任务数");
+  assert.equal(h.panel.querySelector("#" + button.getAttribute("aria-describedby")).textContent,
+    "超过上限的任务会排队。多个任务会共享带宽，调高并不一定能更快下完，反而可能让每个文件下载得更慢。");
+  assert.deepEqual(options.map((option) => option.dataset.value), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+  assert.ok(options.every((option) => option.tagName === "button" && option.classList.contains("select-option")));
+  h.checkCount(3);
+  assert.deepEqual(saved, []);
+  await button.click();
+  await options[7].click();
+  h.checkCount(8);
+  assert.equal(document.activeElement, button);
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.equal(popup.classList.contains("hidden"), true);
+  assert.equal(notifications.at(-1)[1], "success");
+  assert.equal(selectedOperator(h.form).dataset.value, "");
+  assert.deepEqual(writes, []);
+  assert.equal(saved[0].maxConcurrentDownloads, 8);
+  assert.equal(saved[0].theme, "dark");
+  await saveConfig({ ...stale, theme: "light" });
+  assert.equal(saved[1].maxConcurrentDownloads, 8);
+  h.leave();
+  globalThis.__preferredIPTest.GetAppConfig = async () => saved[1];
+  await initConfig();
+  (await mountDownloadSettings()).checkCount(8);
+});
+
+test("download list supports keyboard navigation and outside dismissal without saving a draft", async () => {
+  const h = await mountDownloadSettings();
+  const { button, popup, options } = h;
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  await button.dispatch("keydown", { key: "ArrowDown" });
+  assert.equal(button.getAttribute("aria-expanded"), "true");
+  assert.equal(document.activeElement, options[2]);
+  await popup.dispatch("keydown", { target: options[2], key: "ArrowUp" });
+  assert.equal(document.activeElement, options[1]);
+  await popup.dispatch("keydown", { target: options[1], key: "Escape" });
+  assert.equal(popup.classList.contains("hidden"), true);
+  assert.equal(document.activeElement, button);
+  await button.click();
+  assert.equal(popup.classList.contains("hidden"), false);
+  document.dispatchEvent({ type: "click", target: operator(h.form) });
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.equal(popup.classList.contains("hidden"), true);
+  h.checkCount(3);
+  assert.equal(genericSaves, 0);
+});
+
+test("the download menu fits a short panel and closes when its trigger scrolls out of view", async () => {
+  const { button, popup, panel } = await mountDownloadSettings();
+  const dropdown = button.closest(".single-select-dropdown");
+  panel.bounds = { top: 100, bottom: 380, height: 280 };
+  dropdown.bounds = { top: 290, bottom: 320, height: 30 };
+  popup.bounds = { height: 260 };
+  await button.click();
+  assert.equal(popup.classList.contains("settings-menu-up"), true);
+  const height = Number.parseFloat(popup.style.maxHeight);
+  assert.ok(height > 0 && height <= 190);
+  dropdown.bounds = { top: 50, bottom: 80, height: 30 };
+  await panel.dispatch("scroll");
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.equal(popup.classList.contains("hidden"), true);
+  assert.equal(genericSaves, 0);
+});
+
+test("a failed download save unlocks the dropdown and restores the selection across settings visits", async (t) => {
+  t.mock.method(console, "error", () => {});
+  updateConfigCache({ maxConcurrentDownloads: 6 });
+  const first = await mountDownloadSettings();
+  const gate = Promise.withResolvers();
+  globalThis.__preferredIPTest.SaveAppConfig = () => gate.promise;
+  await first.button.click();
+  const saving = first.options[1].click();
+  assert.equal(first.button.getAttribute("aria-disabled"), "true");
+  assert.equal(first.button.classList.contains("is-disabled"), true);
+  await first.button.click();
+  assert.equal(first.popup.classList.contains("hidden"), true);
+  first.leave();
+  const current = await mountDownloadSettings();
+  assert.equal(current.button.getAttribute("aria-disabled"), "true");
+  updateConfigCache({ theme: "light" });
+  gate.reject(new Error("disk full"));
+  await saving;
+  current.checkCount(6);
+  assert.equal(current.button.getAttribute("aria-disabled"), "false");
+  assert.equal(current.button.classList.contains("is-disabled"), false);
+  assert.equal(getConfig().maxConcurrentDownloads, 6);
+  assert.equal(getConfig().theme, "light");
+  assert.deepEqual(notifications, []);
+  await current.button.click();
+  await current.options[0].click();
+  assert.equal(notifications.at(-1)[1], "error");
+  current.checkCount(6);
 });
 
 test("reselection blocks duplicate clicks while running and keeps the last IP visible on failure", async () => {

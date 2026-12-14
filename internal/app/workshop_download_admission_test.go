@@ -24,7 +24,7 @@ func TestWorkshopDownloadAdmissionDeduplicatesAndPersists(t *testing.T) {
 	var submissions sync.WaitGroup
 	for range cap(results) {
 		submissions.Go(func() {
-			task := newDownloadTask(details, root, false, nil)
+			task := newDownloadTask(details, root, false)
 			task.policy = mcpWorkshopNoReplace
 			id, created, err := app.admitMCPWorkshopDownload(context.Background(), task)
 			results <- result{id, created, err}
@@ -55,9 +55,9 @@ func TestWorkshopDownloadAdmissionDeduplicatesAndPersists(t *testing.T) {
 		t.Fatalf("persisted task = %+v, error = %v", records, err)
 	}
 
-	taskManager.mu.Lock()
-	taskManager.tasks[id].Status = "paused"
-	taskManager.mu.Unlock()
+	if err := app.PauseDownloadTask(id); err != nil {
+		t.Fatal(err)
+	}
 	if desktopID := app.StartDownloadTask(details, false); desktopID != id {
 		t.Fatalf("desktop returned %q for existing MCP task %q", desktopID, id)
 	}
@@ -72,7 +72,7 @@ func TestWorkshopDownloadAdmissionRejectsFailedSaveAndChangedRoot(t *testing.T) 
 	}
 	app := newPersistentDownloadTestApp(root, configPath)
 	details := WorkshopFileDetails{PublishedFileId: "1234567890", Filename: "mod.vpk"}
-	task := newDownloadTask(details, root, false, nil)
+	task := newDownloadTask(details, root, false)
 	task.policy = mcpWorkshopNoReplace
 	if id, created, err := app.admitMCPWorkshopDownload(context.Background(), task); !errors.Is(err, errMCPWorkshopDownloadSave) || created || id != "" {
 		t.Fatalf("submit with blocked storage: id=%q created=%v err=%v", id, created, err)
@@ -102,7 +102,7 @@ func TestWorkshopDownloadAdmissionRequiresReplacementConsent(t *testing.T) {
 	root := t.TempDir()
 	app := newPersistentDownloadTestApp(root, t.TempDir())
 	details := WorkshopFileDetails{PublishedFileId: "1234567890", Filename: "mod.vpk"}
-	task := newDownloadTask(details, root, false, nil)
+	task := newDownloadTask(details, root, false)
 	task.policy = mcpWorkshopNoReplace
 	target := filepath.Join(root, task.Filename)
 	if err := os.WriteFile(target, []byte("installed"), 0600); err != nil {
@@ -136,7 +136,7 @@ func TestWorkshopDownloadAdmissionRestoresNoReplacePolicy(t *testing.T) {
 	root, config := t.TempDir(), t.TempDir()
 	app := newPersistentDownloadTestApp(root, config)
 	details := WorkshopFileDetails{PublishedFileId: "1234567890", Filename: "mod.vpk"}
-	task := newDownloadTask(details, root, false, nil)
+	task := newDownloadTask(details, root, false)
 	task.policy = mcpWorkshopNoReplace
 	id, created, err := app.admitMCPWorkshopDownload(context.Background(), task)
 	if err != nil || !created {

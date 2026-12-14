@@ -39,8 +39,7 @@ func (a *App) enqueueMCPWorkshopDownload(ctx context.Context, details WorkshopFi
 	if !isWorkshopMCPDownloadFilename(details) {
 		return "", false, errors.New("工坊文件名不受支持")
 	}
-	runCtx, cancel := context.WithCancel(context.Background())
-	task := newDownloadTask(details, expectedRoot, false, cancel)
+	task := newDownloadTask(details, expectedRoot, false)
 	task.policy = mcpWorkshopNoReplace
 	if replaceConfirmed {
 		task.policy = mcpWorkshopAllowReplace
@@ -49,17 +48,16 @@ func (a *App) enqueueMCPWorkshopDownload(ctx context.Context, details WorkshopFi
 	a.mcpMu.Lock()
 	if mcpModDownloadClientKey(ctx) == "" {
 		a.mcpMu.Unlock()
-		cancel()
 		return "", false, errors.New("MOD 下载权限已失效")
 	}
 	id, created, err := a.admitMCPWorkshopDownload(ctx, task)
 	a.mcpMu.Unlock()
 	if !created {
-		cancel()
 		return id, false, err
 	}
 
-	a.startDownloadWorker(runCtx, task)
+	a.notifyDownloadTask("task_updated", task)
+	a.scheduleDownloads()
 	return id, true, nil
 }
 
@@ -98,23 +96,33 @@ func (a *App) admitMCPWorkshopDownload(ctx context.Context, task *DownloadTask) 
 		return "", false, errMCPWorkshopDownloadSave
 	}
 
-	// Include the candidate in the durable snapshot before making it visible to
-	// readers. A failed write leaves the queue untouched.
-	records := append(a.snapshotDownloadTasks(), persistedDownloadTask{
-		Task: *task, RootDir: root, Policy: task.policy,
-	})
-	if err := ctx.Err(); err != nil {
-		return "", false, err
-	}
-	if err := a.writeDownloadTaskStore(records); err != nil {
+	if err := a.saveNewDownloadLocked(ctx, task); err != nil {
+		if ctx.Err() != nil {
+			return "", false, ctx.Err()
+		}
 		log.Printf("保存 MCP 下载任务失败: %v", err)
 		return "", false, fmt.Errorf("%w: %v", errMCPWorkshopDownloadSave, err)
 	}
+	return task.ID, true, nil
+}
 
+// The caller holds downloadExitMu and downloadPersistMu. Do not expose the
+// candidate to another entry point or a dispatcher until its write succeeds.
+func (a *App) saveNewDownloadLocked(ctx context.Context, task *DownloadTask) error {
+	records := append(a.snapshotDownloadTasks(), persistedDownloadTask{
+		Task: *task, RootDir: task.rootDir, Policy: task.policy,
+	})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := a.writeDownloadTaskStore(records); err != nil {
+		return err
+	}
 	taskManager.mu.Lock()
 	taskManager.tasks[task.ID] = task
+	taskManager.enqueueLocked(task)
 	taskManager.mu.Unlock()
-	return task.ID, true, nil
+	return nil
 }
 
 func activeWorkshopDownloadID(root, workshopID string, mcpOnly bool) string {

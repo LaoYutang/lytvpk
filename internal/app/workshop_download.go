@@ -13,55 +13,42 @@ import (
 	"time"
 
 	"vpk-manager/internal/network"
-
-	"github.com/panjf2000/ants/v2"
 )
 
 var downloadTaskSequence atomic.Uint64
 
 func (a *App) StartDownloadTask(details WorkshopFileDetails, useOptimizedIP bool) string {
-	ctx, cancel := context.WithCancel(context.Background())
-	task := newDownloadTask(details, a.GetRootDirectory(), useOptimizedIP, cancel)
-	taskID := task.ID
+	task := newDownloadTask(details, a.GetRootDirectory(), useOptimizedIP)
 
+	var failure string
 	a.downloadExitMu.Lock()
-	exitBlocked := a.downloadExitRequested
-	if exitBlocked {
-		cancel()
-		task.Status = "failed"
-		task.Error = "程序正在退出，无法开始新下载"
+	if a.downloadExitRequested {
+		failure = "程序正在退出，无法开始新下载"
 	} else if existing := activeWorkshopDownloadID(task.rootDir, task.WorkshopID, true); existing != "" {
 		a.downloadExitMu.Unlock()
-		cancel()
 		return existing
+	} else {
+		a.downloadPersistMu.Lock()
+		if err := a.saveNewDownloadLocked(context.Background(), task); err != nil {
+			failure = "无法保存下载任务记录: " + err.Error()
+		}
+		a.downloadPersistMu.Unlock()
 	}
-	taskManager.mu.Lock()
-	taskManager.tasks[taskID] = task
-	taskManager.mu.Unlock()
-	if exitBlocked {
+	if failure != "" {
+		task.Status = "failed"
+		task.Error = failure
+		taskManager.mu.Lock()
+		taskManager.tasks[task.ID] = task
+		taskManager.mu.Unlock()
 		a.downloadExitMu.Unlock()
 		a.emitDownloadTaskEvent("task_updated", task)
-		return taskID
-	}
-
-	// An MCP enqueue can reuse this task only after its save has succeeded.
-	err := a.persistDownloadTasksNow()
-	if err != nil {
-		log.Printf("保存下载任务记录失败: %v", err)
-		cancel()
-		taskManager.mu.Lock()
-		task.Status = "failed"
-		task.Error = "无法保存下载任务记录: " + err.Error()
-		taskManager.mu.Unlock()
+		return task.ID
 	}
 	a.downloadExitMu.Unlock()
 
-	if err != nil {
-		a.emitDownloadTaskEvent("task_updated", task)
-	} else {
-		a.startDownloadWorker(ctx, task)
-	}
-	return taskID
+	a.notifyDownloadTask("task_updated", task)
+	a.scheduleDownloads()
+	return task.ID
 }
 
 func workshopDownloadFilename(details WorkshopFileDetails) string {
@@ -72,7 +59,7 @@ func workshopDownloadFilename(details WorkshopFileDetails) string {
 	return details.PublishedFileId + filepath.Ext(filename)
 }
 
-func newDownloadTask(details WorkshopFileDetails, rootDir string, useOptimizedIP bool, cancel context.CancelFunc) *DownloadTask {
+func newDownloadTask(details WorkshopFileDetails, rootDir string, useOptimizedIP bool) *DownloadTask {
 	filename := workshopDownloadFilename(details)
 	title := details.Title
 	if strings.HasPrefix(details.PublishedFileId, "direct-") {
@@ -91,29 +78,17 @@ func newDownloadTask(details WorkshopFileDetails, rootDir string, useOptimizedIP
 		Status:         "pending",
 		TotalSize:      parseFileSize(details.FileSize),
 		CreatedAt:      time.Now().Format("2006-01-02 15:04:05"),
-		cancelFunc:     cancel,
 		rootDir:        rootDir,
 	}
 }
 
-func (a *App) startDownloadWorker(ctx context.Context, task *DownloadTask) {
-	if err := ants.Submit(func() { a.processDownloadTask(ctx, task, task.FileUrl) }); err != nil {
-		log.Printf("启动下载任务失败: %v", err)
-		taskManager.mu.Lock()
-		if task.Status == "pending" {
-			task.Status = "failing"
-			task.Error = "无法启动下载任务"
-		}
-		if task.cancelFunc != nil {
-			task.cancelFunc()
-		}
-		taskManager.mu.Unlock()
-		a.finishDownloadRun(task)
-	}
-}
-
 func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downloadUrl string) {
-	defer a.finishDownloadRun(task)
+	completed := false
+	defer func() {
+		if a.finishDownloadRun(task, completed) {
+			a.scheduleDownloads()
+		}
+	}()
 	downloadRoot := task.rootDir
 	if downloadRoot == "" {
 		downloadRoot = a.GetRootDirectory()
@@ -274,7 +249,7 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 			targetPath = a.finishWorkshopDownloadInstall(task, targetPath, downloadRoot)
 			setDownloadTaskFilePath(task, targetPath)
 
-			updateStatus("completed", "")
+			completed = true
 			return
 		}
 	}
@@ -368,7 +343,7 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 	}
 
 	setDownloadTaskFilePath(task, targetPath)
-	updateStatus("completed", "")
+	completed = true
 }
 
 func (a *App) finishWorkshopDownloadInstall(task *DownloadTask, targetPath, downloadRoot string) string {

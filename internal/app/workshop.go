@@ -2,13 +2,13 @@ package app
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,6 +72,7 @@ type DownloadTask struct {
 	Description    string             `json:"description"`
 	CreatedAt      string             `json:"created_at"`
 	cancelFunc     context.CancelFunc `json:"-"`
+	queued         *list.Element
 	transfer       *downloadTransferState
 	rootDir        string
 	policy         workshopDownloadPolicy
@@ -79,8 +80,10 @@ type DownloadTask struct {
 
 // TaskManager manages download tasks
 type TaskManager struct {
-	tasks map[string]*DownloadTask
-	mu    sync.RWMutex
+	mu      sync.RWMutex
+	tasks   map[string]*DownloadTask
+	waiting list.List
+	running int
 }
 
 var taskManager = &TaskManager{
@@ -111,6 +114,11 @@ func (a *App) CancelDownloadTask(taskID string) error {
 		return fmt.Errorf("download task not found")
 	}
 	var cleanupPath string
+	if task.queued != nil {
+		// No worker will finish cancellation. Use the paused-task path,
+		// including its durable marker before deleting a saved partial.
+		taskManager.pauseQueuedLocked(task)
+	}
 	switch task.Status {
 	case "pending", "selecting_ip", "downloading", "pausing":
 		task.Status = "cancelling"
@@ -200,8 +208,9 @@ func (a *App) pauseDownloadTask(taskID string, confirmed bool) error {
 		return fmt.Errorf("download task not found")
 	}
 	if task.Status != "pending" && task.Status != "selecting_ip" && task.Status != "downloading" {
+		status := task.Status
 		taskManager.mu.Unlock()
-		return fmt.Errorf("task cannot be paused while %s", task.Status)
+		return fmt.Errorf("task cannot be paused while %s", status)
 	}
 	if !confirmed && task.Status == "downloading" &&
 		(task.transfer == nil || !validStrongDownloadETag(task.transfer.validator) ||
@@ -216,143 +225,95 @@ func (a *App) pauseDownloadTask(taskID string, confirmed bool) error {
 		taskManager.mu.Unlock()
 		return fmt.Errorf("%s", code)
 	}
-	task.Status = "pausing"
-	task.Speed = ""
-	if task.cancelFunc != nil {
-		task.cancelFunc()
-	}
+	taskManager.pauseLocked(task)
 	taskManager.mu.Unlock()
 	a.emitDownloadTaskEvent("task_updated", task)
 	return nil
 }
 
-// ResumeDownloadTask starts a new worker only after the paused worker has exited.
+// Continuing and retrying both join the tail, even if the original task
+// predates everything in the current queue.
 func (a *App) ResumeDownloadTask(taskID string) error {
-	currentRoot := a.GetRootDirectory()
+	return a.requeueDownload(taskID, false)
+}
+
+func (a *App) RetryDownloadTask(taskID string) error {
+	return a.requeueDownload(taskID, true)
+}
+
+func (a *App) requeueDownload(taskID string, retry bool) error {
 	a.downloadExitMu.Lock()
+	task, err := a.prepareDownloadRestart(taskID, retry)
+	a.downloadExitMu.Unlock()
+	if err != nil {
+		return err
+	}
+	a.notifyDownloadTask("task_updated", task)
+	a.scheduleDownloads()
+	return nil
+}
+
+// The exit gate and persistence lock exclude other admissions, cancellation
+// and history cleanup while we save a new attempt for a stopped task.
+func (a *App) prepareDownloadRestart(taskID string, retry bool) (*DownloadTask, error) {
+	action := "继续"
+	if retry {
+		action = "重试"
+	}
 	if a.downloadExitRequested {
-		a.downloadExitMu.Unlock()
-		return fmt.Errorf("程序正在保存任务并退出，无法继续下载")
+		return nil, fmt.Errorf("程序正在保存任务并退出，无法%s下载", action)
 	}
-	gateUnlocked := false
-	defer func() {
-		if !gateUnlocked {
-			a.downloadExitMu.Unlock()
-		}
-	}()
 	a.downloadPersistMu.Lock()
+	defer a.downloadPersistMu.Unlock()
+	currentRoot := a.GetRootDirectory()
+	taskManager.mu.RLock()
+	task := taskManager.tasks[taskID]
+	if task == nil {
+		taskManager.mu.RUnlock()
+		return nil, fmt.Errorf("download task not found")
+	}
+	next := *task
+	taskManager.mu.RUnlock()
+	if retry {
+		if next.Status != "failed" && next.Status != "cancelled" {
+			return nil, fmt.Errorf("task cannot be retried while %s", next.Status)
+		}
+	} else if next.Status != "paused" {
+		return nil, fmt.Errorf("task cannot be resumed while %s", next.Status)
+	}
+	if next.rootDir == "" || !sameDownloadTaskPath(currentRoot, next.rootDir) {
+		return nil, fmt.Errorf("请先切换到任务原来的下载目录再%s", action)
+	}
+	if _, available := validPersistedDownloadRoot(next.rootDir); !available {
+		return nil, fmt.Errorf("任务原来的下载目录当前不可用，请恢复目录后再%s", action)
+	}
+	if retry && next.transfer != nil {
+		if err := os.Remove(next.transfer.tempPath); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("清理旧暂存文件失败: %w", err)
+		}
+		next.transfer = nil
+	}
+	if next.transfer == nil || next.transfer.validator == "" {
+		next.DownloadedSize = 0
+		next.Progress = 0
+	}
+	next.Status = "pending"
+	next.Error, next.Notice, next.Speed, next.FilePath = "", "", "", ""
+	if err := a.writeDownloadTaskStore(a.snapshotDownloadTasksWith(&next)); err != nil {
+		return nil, fmt.Errorf("保存下载任务记录失败: %w", err)
+	}
+
 	taskManager.mu.Lock()
-	task, exists := taskManager.tasks[taskID]
-	if !exists {
-		taskManager.mu.Unlock()
-		a.downloadPersistMu.Unlock()
-		return fmt.Errorf("download task not found")
-	}
-	if task.Status != "paused" {
-		taskManager.mu.Unlock()
-		a.downloadPersistMu.Unlock()
-		return fmt.Errorf("task cannot be resumed while %s", task.Status)
-	}
-	if task.rootDir == "" || currentRoot == "" || !strings.EqualFold(filepath.Clean(currentRoot), filepath.Clean(task.rootDir)) {
-		taskManager.mu.Unlock()
-		a.downloadPersistMu.Unlock()
-		return fmt.Errorf("请先切换到任务原来的下载目录再继续")
-	}
-	if _, available := validPersistedDownloadRoot(task.rootDir); !available {
-		taskManager.mu.Unlock()
-		a.downloadPersistMu.Unlock()
-		return fmt.Errorf("任务原来的下载目录当前不可用，请恢复目录后再继续")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	task.cancelFunc = cancel
-	task.Status = "pending"
-	task.Error = ""
-	task.Speed = ""
-	task.Notice = ""
+	task.transfer = next.transfer
 	if task.transfer != nil {
-		// A saved ETag does not confirm the response to this new request yet.
+		// A saved ETag cannot confirm a new response before it arrives.
 		task.transfer.responseConfirmed = false
 	}
-	if task.transfer == nil || task.transfer.validator == "" {
-		task.DownloadedSize = 0
-		task.Progress = 0
-	}
+	task.DownloadedSize, task.Progress = next.DownloadedSize, next.Progress
+	task.Error, task.Notice, task.Speed, task.FilePath = "", "", "", ""
+	taskManager.enqueueLocked(task)
 	taskManager.mu.Unlock()
-	a.downloadPersistMu.Unlock()
-	a.downloadExitMu.Unlock()
-	gateUnlocked = true
-	a.emitDownloadTaskEvent("task_updated", task)
-	a.startDownloadWorker(ctx, task)
-	return nil
-}
-
-// RetryDownloadTask retries a failed or cancelled task
-func (a *App) RetryDownloadTask(taskID string) error {
-	currentRoot := a.GetRootDirectory()
-	a.downloadExitMu.Lock()
-	if a.downloadExitRequested {
-		a.downloadExitMu.Unlock()
-		return fmt.Errorf("程序正在保存任务并退出，无法重试下载")
-	}
-	gateUnlocked := false
-	defer func() {
-		if !gateUnlocked {
-			a.downloadExitMu.Unlock()
-		}
-	}()
-	a.downloadPersistMu.Lock()
-	taskManager.mu.Lock()
-	task, exists := taskManager.tasks[taskID]
-	if !exists {
-		taskManager.mu.Unlock()
-		a.downloadPersistMu.Unlock()
-		return fmt.Errorf("download task not found")
-	}
-	if task.Status != "failed" && task.Status != "cancelled" {
-		taskManager.mu.Unlock()
-		a.downloadPersistMu.Unlock()
-		return fmt.Errorf("task cannot be retried while %s", task.Status)
-	}
-	if task.rootDir == "" || currentRoot == "" || !strings.EqualFold(filepath.Clean(currentRoot), filepath.Clean(task.rootDir)) {
-		taskManager.mu.Unlock()
-		a.downloadPersistMu.Unlock()
-		return fmt.Errorf("请先切换到任务原来的下载目录再重试")
-	}
-	if _, available := validPersistedDownloadRoot(task.rootDir); !available {
-		taskManager.mu.Unlock()
-		a.downloadPersistMu.Unlock()
-		return fmt.Errorf("任务原来的下载目录当前不可用，请恢复目录后再重试")
-	}
-	if task.transfer != nil {
-		if err := os.Remove(task.transfer.tempPath); err != nil && !os.IsNotExist(err) {
-			taskManager.mu.Unlock()
-			a.downloadPersistMu.Unlock()
-			return fmt.Errorf("清理旧暂存文件失败: %w", err)
-		}
-		task.transfer = nil
-	}
-
-	// Reset task state
-	task.Status = "pending"
-	task.Progress = 0
-	task.DownloadedSize = 0
-	task.Error = ""
-	task.Notice = ""
-	task.Speed = ""
-	task.FilePath = ""
-
-	// Create new context
-	ctx, cancel := context.WithCancel(context.Background())
-	task.cancelFunc = cancel
-	taskManager.mu.Unlock()
-	a.downloadPersistMu.Unlock()
-	a.downloadExitMu.Unlock()
-	gateUnlocked = true
-
-	a.emitDownloadTaskEvent("task_updated", task)
-
-	a.startDownloadWorker(ctx, task)
-	return nil
+	return task, nil
 }
 
 func parseFileSize(sizeStr string) int64 {

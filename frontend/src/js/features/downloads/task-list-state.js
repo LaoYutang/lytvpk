@@ -1,4 +1,15 @@
 const taskIdOrder = new Intl.Collator(undefined, { numeric: true });
+const numericTaskId = /^\d+(?:-\d+)?$/;
+
+function compareTaskCreation(a, b) {
+  // Go emits local time as YYYY-MM-DD HH:mm:ss. The numeric ID contains
+  // nanoseconds and a sequence, so compare its digits without rounding to Number.
+  const first = a.created_at || "";
+  const second = b.created_at || "";
+  if (first !== second) return first < second ? -1 : 1;
+  // Opaque legacy IDs tie and retain their first-seen Map order.
+  return taskIdOrder.compare(numericTaskId.test(a.id) ? a.id : "", numericTaskId.test(b.id) ? b.id : "");
+}
 
 // Events received after a refresh started are newer than that refresh's snapshot.
 export function createTaskListStore() {
@@ -38,8 +49,7 @@ export function createTaskListStore() {
       return entries.get(String(id))?.task;
     },
     values() {
-      return Array.from(entries.values(), (entry) => entry.task)
-        .sort((a, b) => taskIdOrder.compare(b.id, a.id));
+      return Array.from(entries.values(), (entry) => entry.task).sort(compareTaskCreation);
     },
   };
 }

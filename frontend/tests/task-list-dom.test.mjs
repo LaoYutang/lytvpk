@@ -164,6 +164,62 @@ test("task totals include every status and only decrease when records are cleare
   assert.deepEqual(counts, [7, 1]);
 });
 
+test("queued events without a desktop submission show pause and cancel, and resume and retry rejoin the queue", async (t) => {
+  const counts = [];
+  t.after(subscribeToDownloadTasks((ids) => counts.push(ids.length)));
+  const emit = (status) => {
+    snapshot = [task("mcp-4", { status })];
+    updateTaskInList(snapshot[0]);
+  };
+  emit("pending");
+  flushFrames();
+  const row = document.getElementById("task-mcp-4");
+  const pause = row.querySelector(".pause-task-btn");
+  const resume = row.querySelector(".resume-task-btn");
+  const cancel = row.querySelector(".cancel-task-btn");
+  const retry = row.querySelector(".retry-task-btn");
+  const status = row.querySelector(".task-status");
+  const click = (button) => button.listeners.get("click")({ stopPropagation() {} });
+  function checkQueued() {
+    assert.equal(status.textContent, "排队中");
+    assert.equal(pause.hidden || pause.disabled, false);
+    assert.equal(cancel.hidden || cancel.disabled, false);
+    assert.equal(resume.hidden, true);
+    assert.equal(retry.hidden, true);
+  }
+  checkQueued();
+  assert.equal(requests, 0, "the task event alone is enough to add the row");
+  window.go = { app: { App: {
+    PauseDownloadTask: () => emit("paused"),
+    ResumeDownloadTask: () => emit("pending"),
+  } } };
+  await click(pause);
+  assert.equal(status.textContent, "已暂停");
+  assert.equal(resume.hidden || resume.disabled, false);
+  await click(resume);
+  checkQueued();
+
+  let confirmCancel;
+  globalThis.__taskListTest.showConfirmModal = (_, __, confirm) => { confirmCancel = confirm; };
+  globalThis.__taskListTest.CancelDownloadTask = () => emit("cancelled");
+  globalThis.__taskListTest.RetryDownloadTask = () => emit("pending");
+  await click(cancel);
+  checkQueued();
+  await confirmCancel();
+  assert.equal(status.textContent, "已取消");
+  assert.equal(retry.hidden || retry.disabled, false);
+  await click(retry);
+  checkQueued();
+  updateTaskProgress({ id: "mcp-4", status: "downloading", progress: 80, speed: "9 MB/s" });
+  assert.equal(row.querySelector(".task-percent").textContent, "0%");
+  assert.doesNotMatch(row.querySelector(".task-size").textContent, /MB\/s/);
+  emit("downloading");
+  updateTaskProgress({ id: "mcp-4", progress: 10 });
+  assert.equal(status.textContent, "下载中");
+  assert.equal(row.querySelector(".task-percent").textContent, "10%");
+  assert.deepEqual(counts, [0, 1]);
+});
+
 test("pause and resume keep row identity, lock duplicate actions, and ignore late progress", async (t) => {
   snapshot = [task("pause-1", { status: "downloading", progress: 40 })];
   await refreshTaskList();
@@ -275,7 +331,7 @@ function flushFrames() {
 }
 
 test("status, progress and full refresh retain the same task and progress nodes", async () => {
-  updateTaskInList(task("101"));
+  updateTaskInList(task("101", { status: "downloading" }));
   flushFrames();
   const row = document.getElementById("task-101");
   const fill = row.querySelector(".progress-fill");
@@ -290,7 +346,7 @@ test("status, progress and full refresh retain the same task and progress nodes"
   assert.equal(refreshes, 1);
 });
 
-test("unknown task events are batched without requesting full snapshots and animate old rows down", () => {
+test("new tasks append in a batch without requesting snapshots or shifting older rows", () => {
   updateTaskInList(task("201"));
   flushFrames();
   const row = document.getElementById("task-201");
@@ -299,17 +355,55 @@ test("unknown task events are batched without requesting full snapshots and anim
   assert.equal(frames.size, 1);
   flushFrames();
   assert.equal(requests, 0);
-  assert.deepEqual(container.children.map((node) => node.id), ["task-203", "task-202", "task-201"]);
+  assert.deepEqual(container.children.map((node) => node.id), ["task-201", "task-202", "task-203"]);
   assert.equal(document.getElementById("task-201"), row);
+  assert.equal(animations.length, 0);
+});
+
+test("a late event for an earlier task still animates the displaced row", () => {
+  updateTaskInList(task("203"));
+  flushFrames();
+  const row = document.getElementById("task-203");
+  updateTaskInList(task("202"));
+  updateTaskInList(task("201"));
+  flushFrames();
   assert.equal(animations[0].target, row);
   assert.equal(animations[0].keyframes[0].transform, "translateY(-160px)");
 });
 
+test("restored tasks, queued additions and progress events retain creation order in rows and subscriptions", async (t) => {
+  const ids = ["1900000000000000001-99", "1900000000000000002-9", "1900000000000000002-10"];
+  const tasks = ids.map((id) => task(id, { status: "paused", created_at: "2026-12-14 10:03:00" }));
+  snapshot = [tasks[1], tasks[0]];
+  await refreshTaskList();
+  const published = [];
+  t.after(subscribeToDownloadTasks((current) => published.push(current)));
+  const order = () => container.children.map((row) => row.id);
+  const rows = ids.map((id) => `task-${id}`);
+  assert.deepEqual(order(), rows.slice(0, 2));
+  const firstRow = container.firstElementChild;
+  updateTaskInList({ ...tasks[2], status: "pending" });
+  flushFrames();
+  assert.deepEqual(order(), rows);
+  updateTaskInList({ id: ids[0], status: "downloading" });
+  updateTaskProgress({ id: ids[0], progress: 42 });
+  assert.equal(firstRow.querySelector(".task-percent").textContent, "42%");
+  updateTaskInList({ id: ids[1], status: "completed" });
+  flushFrames();
+  assert.deepEqual(order(), rows);
+  assert.equal(container.firstElementChild, firstRow);
+  assert.deepEqual(published, [ids.slice(0, 2), ids]);
+  snapshot = [tasks[2], tasks[0]];
+  await refreshTaskList();
+  assert.deepEqual(order(), [rows[0], rows[2]]);
+  assert.deepEqual(published.at(-1), [ids[0], ids[2]]);
+});
+
 test("hidden panels skip list movement measurements and animation", () => {
-  updateTaskInList(task("301"));
+  updateTaskInList(task("302"));
   flushFrames();
   container.hidden = true;
-  updateTaskInList(task("302"));
+  updateTaskInList(task("301"));
   flushFrames();
   assert.equal(animations.length, 0);
 });
@@ -323,7 +417,7 @@ test("task text is rendered as text even when metadata contains markup", () => {
 });
 
 test("late snapshots cannot overwrite received progress or restore cleared rows", async () => {
-  updateTaskInList(task("601"));
+  updateTaskInList(task("601", { status: "downloading" }));
   flushFrames();
   const row = document.getElementById("task-601");
   const oldSnapshot = Promise.withResolvers();
@@ -351,13 +445,13 @@ test("late snapshots cannot overwrite received progress or restore cleared rows"
 
 test("reduced motion still inserts and updates new tasks without movement effects", () => {
   window.matchMedia = () => ({ matches: true });
-  updateTaskInList(task("701"));
-  flushFrames();
   updateTaskInList(task("702"));
-  updateTaskInList(task("703"));
+  flushFrames();
+  updateTaskInList(task("701"));
+  updateTaskInList(task("703", { status: "downloading" }));
   updateTaskProgress({ id: "703", progress: 33 });
   flushFrames();
-  assert.deepEqual(container.children.map((node) => node.id), ["task-703", "task-702", "task-701"]);
+  assert.deepEqual(container.children.map((node) => node.id), ["task-701", "task-702", "task-703"]);
   assert.equal(document.getElementById("task-703").querySelector(".task-percent").textContent, "33%");
   assert.equal(animations.length, 0);
 });

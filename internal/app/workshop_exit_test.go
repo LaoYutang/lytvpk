@@ -66,6 +66,8 @@ func TestDownloadExitRiskDetectsBytesBeforeProgressEvent(t *testing.T) {
 func TestDownloadExitConfirmationBeforeNoETagProgressIsDiscarded(t *testing.T) {
 	isolatePersistentDownloadTasks(t)
 	app := newPersistentDownloadTestApp(t.TempDir(), t.TempDir())
+	// Set up headless shutdown before the worker starts emitting progress.
+	app.ctx = nil
 	server := newPauseTestServer(t, pauseTestPayload(), "no-etag")
 	id := app.StartDownloadTask(WorkshopFileDetails{
 		PublishedFileId: "1000000000", Filename: "mod.vpk", FileUrl: server.url,
@@ -99,7 +101,6 @@ func TestDownloadExitConfirmationBeforeNoETagProgressIsDiscarded(t *testing.T) {
 	if _, err := app.beginExit(false, true); !errors.Is(err, errExitDownloadsBecameActive) {
 		t.Fatalf("idle exit admitted a newly active task: %v", err)
 	}
-	app.ctx = nil // No Wails runtime in this test; shutdown finishes with a safe failure.
 	if err := app.ForceExitWithPauseLossAccepted(true); err != nil {
 		t.Fatalf("confirmed exit: %v", err)
 	}

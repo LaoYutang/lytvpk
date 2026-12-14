@@ -53,6 +53,17 @@ test.after(() => {
   delete globalThis.localStorage;
 });
 
+test("download limit defaults safely for invalid stored values and permits both boundaries", async () => {
+  for (const value of [null, false, "4", 1.5, 0, -1, 9, 1, 8]) {
+    loaded.maxConcurrentDownloads = value;
+    await initConfig();
+    const expected = value === 1 || value === 8 ? value : 3;
+    assert.equal(getConfig().maxConcurrentDownloads, expected);
+    await saveConfig({ theme: "light" });
+    assert.equal(writes.at(-1).maxConcurrentDownloads, expected);
+  }
+});
+
 test("an old general snapshot preserves independently confirmed network settings", async () => {
   const stale = getConfig();
   updateConfigCache(changedNetwork);

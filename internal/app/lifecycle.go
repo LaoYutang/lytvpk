@@ -185,7 +185,7 @@ func (a *App) beginExit(accepted bool, requireIdleDownloads bool) (DownloadExitR
 	time.AfterFunc(0, func() {
 		defer cancel()
 		for _, task := range changed {
-			a.emitDownloadTaskEvent("task_updated", task)
+			a.notifyDownloadTask("task_updated", task)
 		}
 		a.finishExit(ctx)
 	})

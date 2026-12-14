@@ -21,6 +21,9 @@ func downloadExitRiskLocked() DownloadExitRisk {
 		switch task.Status {
 		case "pending", "selecting_ip":
 			risk.Downloads = true
+			if task.queued != nil {
+				continue // Nothing is writing to this task's checkpoint.
+			}
 			// The next response has not been established, even if a previous
 			// transfer left a strong validator in memory.
 			risk.DownloadIdentityUnknown = true
@@ -60,11 +63,7 @@ func requestPauseDownloadsForExitLocked() []*DownloadTask {
 	for _, task := range taskManager.tasks {
 		switch task.Status {
 		case "pending", "selecting_ip", "downloading":
-			task.Status = "pausing"
-			task.Speed = ""
-			if task.cancelFunc != nil {
-				task.cancelFunc()
-			}
+			taskManager.pauseLocked(task)
 			changed = append(changed, task)
 		case "pausing":
 			if task.cancelFunc != nil {
@@ -86,8 +85,10 @@ func (a *App) pauseDownloadsForExit(ctx context.Context) error {
 	taskManager.mu.Unlock()
 	a.downloadExitMu.Unlock()
 
+	// All waiting tasks stopped in one transition. The final flush below
+	// persists the whole queue once instead of rewriting it for every row.
 	for _, task := range changed {
-		a.emitDownloadTaskEvent("task_updated", task)
+		a.notifyDownloadTask("task_updated", task)
 	}
 
 	ticker := time.NewTicker(50 * time.Millisecond)

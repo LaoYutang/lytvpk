@@ -15,8 +15,11 @@ const LEGACY_STORAGE_KEYS = {
   watchLaterItems: "workshop-watch-later-items",
 };
 
+export const DOWNLOAD_LIMITS = [1, 2, 3, 4, 5, 6, 7, 8];
+
 const DEFAULT_CONFIG = {
   apiLine: "primary",
+  maxConcurrentDownloads: 3,
   modRotationConfig: {
     enableCharacters: false,
     enableWeapons: false,
@@ -102,6 +105,7 @@ export function saveConfig(config) {
     workshopPreferredIP: configCache.workshopPreferredIP,
     workshopFixedIP: configCache.workshopFixedIP,
     workshopIPOperator: configCache.workshopIPOperator,
+    maxConcurrentDownloads: configCache.maxConcurrentDownloads,
     // Server view changes use their own setter; old preference snapshots cannot undo them.
     serverDisplayMode: configCache.serverDisplayMode,
   });
@@ -127,6 +131,9 @@ function normalizeConfig(config = {}) {
     ...config,
   };
   next.apiLine = normalizeAPILine(next.apiLine);
+  if (!DOWNLOAD_LIMITS.includes(next.maxConcurrentDownloads)) {
+    next.maxConcurrentDownloads = DEFAULT_CONFIG.maxConcurrentDownloads;
+  }
 
   next.modRotationConfig = {
     ...DEFAULT_CONFIG.modRotationConfig,

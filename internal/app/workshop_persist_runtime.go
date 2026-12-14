@@ -20,6 +20,10 @@ func (a *App) persistDownloadTasksNow() error {
 	}
 	a.downloadPersistMu.Lock()
 	defer a.downloadPersistMu.Unlock()
+	return a.persistDownloadTasksNowLocked()
+}
+
+func (a *App) persistDownloadTasksNowLocked() error {
 	if a.downloadPersistTimer != nil {
 		a.downloadPersistTimer.Stop()
 		a.downloadPersistTimer = nil
@@ -43,9 +47,18 @@ func (a *App) scheduleDownloadTasksSave() {
 }
 
 func (a *App) snapshotDownloadTasks() []persistedDownloadTask {
+	return a.snapshotDownloadTasksWith(nil)
+}
+
+// A restart is saved with the same checkpoint validation as any other
+// snapshot, before updating the stopped task in the live map.
+func (a *App) snapshotDownloadTasksWith(restart *DownloadTask) []persistedDownloadTask {
 	taskManager.mu.RLock()
 	records := make([]persistedDownloadTask, 0, len(taskManager.tasks))
 	for _, task := range taskManager.tasks {
+		if restart != nil && task.ID == restart.ID {
+			task = restart
+		}
 		copy := *task
 		copy.Speed = ""
 		record := persistedDownloadTask{Task: copy, RootDir: task.rootDir, Policy: task.policy}

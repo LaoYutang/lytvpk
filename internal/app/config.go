@@ -18,9 +18,36 @@ import (
 )
 
 const (
-	configMigrationVersion       = 11
-	localStorageMigrationVersion = 2
+	configMigrationVersion        = 12
+	localStorageMigrationVersion  = 2
+	defaultMaxConcurrentDownloads = 3
 )
+
+func normalizedMaxConcurrentDownloads(limit int) int {
+	if limit < 1 || limit > 8 {
+		return defaultMaxConcurrentDownloads
+	}
+	return limit
+}
+
+// Decode this preference separately so a mistyped limit cannot discard the
+// rest of an otherwise valid config file or Wails payload.
+func (config *ConfigFile) UnmarshalJSON(data []byte) error {
+	type fields ConfigFile
+	input := struct {
+		*fields
+		MaxConcurrentDownloads json.RawMessage `json:"maxConcurrentDownloads"`
+	}{fields: (*fields)(config)}
+	if err := json.Unmarshal(data, &input); err != nil {
+		return err
+	}
+	var limit int
+	if err := json.Unmarshal(input.MaxConcurrentDownloads, &limit); err != nil {
+		limit = defaultMaxConcurrentDownloads
+	}
+	config.MaxConcurrentDownloads = normalizedMaxConcurrentDownloads(limit)
+	return nil
+}
 
 type legacyFrontendConfig struct {
 	DefaultDirectory          *string          `json:"defaultDirectory"`
@@ -107,6 +134,7 @@ func (a *App) loadConfig() {
 		a.workshopFixedIP = *config.WorkshopFixedIP
 	}
 	a.workshopIPOperator, _ = normalizeWorkshopIPOperator(config.WorkshopIPOperator)
+	a.maxConcurrentDownloads = config.MaxConcurrentDownloads
 	if config.WorkshopMetaEnabled != nil {
 		a.workshopMetaEnabled = *config.WorkshopMetaEnabled
 	}
@@ -208,6 +236,7 @@ func (a *App) snapshotConfigLocked() ConfigFile {
 		WorkshopPreferredIP:            &preferredIP,
 		WorkshopFixedIP:                &fixedIP,
 		WorkshopIPOperator:             a.workshopIPOperator,
+		MaxConcurrentDownloads:         normalizedMaxConcurrentDownloads(a.maxConcurrentDownloads),
 		WorkshopMetaEnabled:            &metaEnabled,
 		WorkshopUpdateCheckEnabled:     &updateCheckEnabled,
 		WorkshopBrowserTarget:          &browserTarget,
@@ -239,7 +268,7 @@ func (a *App) snapshotConfigLocked() ConfigFile {
 func (a *App) writeConfigFile(config ConfigFile) error {
 	a.configWriteMu.Lock()
 	defer a.configWriteMu.Unlock()
-	// A snapshot may predate a network setting change. Retain the active values.
+	// A snapshot may predate a network or download setting change. Retain the active values.
 	a.mu.RLock()
 	dnsConfig := a.workshopDNSConfig
 	if dnsConfig.Mode == "" {
@@ -251,6 +280,7 @@ func (a *App) writeConfigFile(config ConfigFile) error {
 	config.WorkshopPreferredIP = &preferredIP
 	config.WorkshopFixedIP = &fixedIP
 	config.WorkshopIPOperator = a.workshopIPOperator
+	config.MaxConcurrentDownloads = normalizedMaxConcurrentDownloads(a.maxConcurrentDownloads)
 	config.MCPSettings = a.mcpSettings.normalized()
 	config.MCPTokenDigest = a.mcpTokenDigest
 	if config.MigrationVersion < a.migrationVersion {
@@ -301,6 +331,7 @@ func (a *App) GetAppConfig() ConfigFile {
 }
 
 func (a *App) SaveAppConfig(config ConfigFile) error {
+	a.configWriteMu.Lock()
 	a.mu.Lock()
 	a.defaultDirectory = config.DefaultDirectory
 	a.savedDirectories = cloneSavedDirectories(config.SavedDirectories)
@@ -323,6 +354,7 @@ func (a *App) SaveAppConfig(config ConfigFile) error {
 		provider, err := normalizeWorkshopTranslateProvider(*config.WorkshopTranslateProvider)
 		if err != nil {
 			a.mu.Unlock()
+			a.configWriteMu.Unlock()
 			return err
 		}
 		a.workshopTranslateProvider = provider
@@ -332,9 +364,25 @@ func (a *App) SaveAppConfig(config ConfigFile) error {
 	if config.MigrationVersion > a.migrationVersion {
 		a.migrationVersion = config.MigrationVersion
 	}
+	// Publish the new limit only after the write succeeds. Scheduling acquires
+	// the download locks and must run outside both configuration locks.
+	snapshot := a.snapshotConfigLocked()
+	previous := snapshot.MaxConcurrentDownloads
 	a.mu.Unlock()
 
-	return a.writeConfigFile(a.snapshotConfig())
+	snapshot.MaxConcurrentDownloads = normalizedMaxConcurrentDownloads(config.MaxConcurrentDownloads)
+	err := a.writeConfigFileLocked(snapshot)
+	if err == nil && snapshot.MaxConcurrentDownloads != previous {
+		a.mu.Lock()
+		a.maxConcurrentDownloads = snapshot.MaxConcurrentDownloads
+		a.mu.Unlock()
+	}
+	a.configWriteMu.Unlock()
+
+	if err == nil && snapshot.MaxConcurrentDownloads > previous {
+		a.scheduleDownloads()
+	}
+	return err
 }
 
 func normalizeServerDisplayMode(mode string) string {
