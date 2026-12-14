@@ -43,7 +43,7 @@ const url = `lytvpk://favoriteServer/${encodeURIComponent(name)}/${encodeURIComp
 - 当前地图。
 - 在线人数。
 
-点击刷新可以重新查询。双击服务器可以查看详情和玩家列表。
+在收藏服务器列表中，按 `F5` 或点击“刷新所有服务器”即可重新查询全部收藏，包括被搜索条件隐藏的服务器。双击服务器可以查看详情和玩家列表。
 
 ## 排序
 

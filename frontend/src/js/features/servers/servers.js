@@ -1,4 +1,5 @@
 import { getAPILineSnapshot, isCurrentAPILine } from "../../core/api-line.js";
+import { isEmbeddedPageOpen } from "../../core/ui-shell.js";
 import {
   configureFormModal,
   openServerFormModal,
@@ -731,6 +732,24 @@ function createServerListItem(server, index) {
   return li;
 }
 
+function setupServerRefresh() {
+  const button = document.getElementById("refresh-all-servers-btn");
+  if (!button) return;
+
+  button.addEventListener("click", refreshAllServers);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "F5" || event.defaultPrevented ||
+        event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+    if (!isEmbeddedPageOpen("servers") || document.hidden || button.closest(".hidden")) return;
+    if (document.querySelector(".modal:not(.hidden), dialog[open]") ||
+        document.getElementById("image-preview-modal")?.style.display === "flex") return;
+
+    // 长按和刷新期间也要阻止 WebView 重载，按钮的禁用状态负责拦截重复刷新。
+    event.preventDefault();
+    if (!event.repeat) button.click();
+  });
+}
+
 export function refreshAllServers() {
   const btn = document.getElementById("refresh-all-servers-btn");
   if (btn) {
@@ -994,8 +1013,8 @@ export function setupServerModalListeners() {
   });
 
   setupServerActionMenu();
+  setupServerRefresh();
 
-  document.getElementById("refresh-all-servers-btn")?.addEventListener("click", refreshAllServers);
   window.addEventListener("click", (event) => {
     if (event.target === document.getElementById("server-modal")) closeServerModal();
   });
