@@ -695,6 +695,125 @@
   gap: var(--spacing-1);
 }
 
+#server-add-group {
+  position: relative;
+  display: inline-flex;
+}
+
+#server-add-group .btn {
+  transform: none;
+}
+
+#open-add-server-modal-btn {
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+}
+
+#server-add-toggle {
+  width: 2.5rem;
+  padding: 0;
+  border-left: 1px solid rgb(255 255 255 / 32%);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+}
+
+#server-add-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+#server-add-menu {
+  position: absolute;
+  top: calc(100% + 0.375rem);
+  left: 0;
+  z-index: var(--z-dropdown);
+  width: 100%;
+  border-color: var(--border-light);
+}
+
+/* 填满按钮和菜单之间的间隙，慢速移入时也保留悬停。 */
+#server-add-menu::before {
+  content: "";
+  position: absolute;
+  inset: -0.5rem -1px 100%;
+}
+
+#open-server-batch-btn {
+  min-height: 2.5rem;
+  padding: var(--spacing-2) var(--spacing-3);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+#open-server-batch-btn:is(:hover, :focus-visible) {
+  background: var(--primary-100);
+  color: var(--primary);
+  outline-offset: -2px;
+}
+
+#server-batch-modal {
+  width: min(44rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-2xl);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-2xl);
+}
+
+#server-batch-modal::backdrop {
+  background: rgb(15 23 42 / 50%);
+  backdrop-filter: blur(4px);
+}
+
+.server-batch-header,
+#server-batch-modal footer {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+}
+
+.server-batch-header {
+  justify-content: space-between;
+  padding: var(--spacing-5) var(--spacing-6) 0;
+}
+
+.server-batch-body {
+  display: grid;
+  gap: var(--spacing-3);
+  padding: var(--spacing-3) var(--spacing-6) var(--spacing-5);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+#server-batch-input {
+  width: 100%;
+  height: clamp(8rem, 25vh, 14rem);
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.65;
+}
+
+#server-batch-input[aria-invalid="true"] {
+  border-color: var(--danger);
+  box-shadow: none;
+}
+
+#server-batch-feedback {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 20vh;
+  overflow-y: auto;
+  color: var(--danger-dark);
+}
+
+#server-batch-feedback:empty {
+  display: none;
+}
+
+.dark-mode #server-batch-feedback {
+  color: var(--danger-light);
+}
+
 .server-sort {
   position: relative;
   flex: none;

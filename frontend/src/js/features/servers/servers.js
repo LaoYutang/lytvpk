@@ -20,6 +20,7 @@ import { createServerItem, createEmptyServerItem, renderServerQueryState } from 
 import { configureServerViewMode, getServerDisplayMode } from "./view-mode.js";
 import { serverKey } from "./server-key.js";
 import { setupServerSortMenu } from "./sort-menu.js";
+import { setupServerBatch } from "./batch-add.js";
 import {
   setServerSort,
   resetServerOrder,
@@ -45,6 +46,7 @@ let ExportServersToFile;
 let GetMapName;
 let GetServerStorage;
 let SaveServerStorage;
+let AddFavoriteServers;
 let BrowserOpenURL;
 let ClipboardGetText;
 let ClipboardSetText;
@@ -81,6 +83,7 @@ export function configureServers(deps) {
     GetMapName,
     GetServerStorage,
     SaveServerStorage,
+    AddFavoriteServers,
     BrowserOpenURL,
     ClipboardGetText,
     ClipboardSetText,
@@ -171,6 +174,8 @@ let serverStorage = {
   servers: [],
   recentServers: [],
 };
+const pendingServerWrites = new Set();
+let pendingBatch = null;
 
 export const SERVER_ICONS = {
   play: `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>`,
@@ -380,11 +385,27 @@ function saveRawRecentServers(servers) {
 
 function persistServerStorage() {
   const promise = SaveServerStorage?.(serverStorage) || Promise.resolve();
+  pendingServerWrites.add(promise);
   promise.catch((e) => {
     console.error("保存服务器配置失败:", e);
     showError?.("保存服务器配置失败: " + e);
-  });
+  }).finally(() => pendingServerWrites.delete(promise));
   return promise;
+}
+
+// 旧入口会写入整份收藏。等已发出的保存完成，迟到的导入和连接回调则在追加后再取快照。
+async function appendServerBatch(servers) {
+  const append = () => AddFavoriteServers(servers);
+  pendingBatch = pendingServerWrites.size
+    ? Promise.allSettled(pendingServerWrites).then(append)
+    : append();
+  try {
+    const result = await pendingBatch;
+    if (result.added) serverStorage = normalizeServerStorage(result.storage);
+    return result.added;
+  } finally {
+    pendingBatch = null;
+  }
 }
 
 function normalizeServerStorage(storage = {}) {
@@ -799,7 +820,8 @@ function connectServer(address, options = {}) {
   );
 
   ConnectToServer(address)
-    .then(() => {
+    .then(async () => {
+      if (pendingBatch) await Promise.allSettled([pendingBatch]);
       recordRecentServer(address);
       if (options.notify && typeof showNotification === "function") {
         showNotification(`正在连接 ${server?.name || address}...`, "success");
@@ -855,7 +877,8 @@ async function importServersFromClipboard() {
   }
 }
 
-function importServers(jsonStr) {
+async function importServers(jsonStr) {
+  if (pendingBatch) await Promise.allSettled([pendingBatch]);
   try {
     const newServers = JSON.parse(jsonStr);
     if (!Array.isArray(newServers)) {
@@ -966,6 +989,12 @@ function renderLaunchServerMenu() {
 
 export function setupServerModalListeners() {
   setupFormListeners();
+  setupServerBatch(appendServerBatch, (added, skipped) => {
+    renderServers();
+    renderLaunchServerMenu();
+    const suffix = skipped ? `，跳过 ${skipped} 行重复地址` : "";
+    showNotification(`已添加 ${added} 台服务器${suffix}`, "success");
+  });
   setupDetailsListeners();
   setupPanelListeners();
   setupDirectConnectListeners();
