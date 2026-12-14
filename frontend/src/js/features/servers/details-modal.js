@@ -1,4 +1,5 @@
 import { openPanelServerDetailsModal } from "./panel-modal.js";
+import { serverKey } from "./server-key.js";
 
 let showError;
 let FetchServerInfo;
@@ -22,21 +23,19 @@ export function configureDetailsModal(deps) {
   } = deps);
 }
 
-export function openServerDetailsModal(index) {
+export function openServerDetailsModal(key) {
   const servers = getServers();
+  const index = servers.findIndex((entry) => serverKey(entry) === key);
   const server = servers[index];
-  if (server?.panelUrl && server?.panelPasswordSet) {
+  if (!server) return;
+  if (server.panelUrl && server.panelPasswordSet) {
     openPanelServerDetailsModal(index);
     return;
   }
-  openBasicServerDetailsModal(index);
+  openBasicServerDetailsModal(server);
 }
 
-async function openBasicServerDetailsModal(index) {
-  const servers = getServers();
-  const server = servers[index];
-  if (!server) return;
-
+async function openBasicServerDetailsModal(server) {
   const modal = document.getElementById("server-details-modal");
   const title = document.getElementById("details-server-name");
   const loading = document.getElementById("server-details-loading");
@@ -92,17 +91,6 @@ async function openBasicServerDetailsModal(index) {
 }
 
 export function setupDetailsModalListeners() {
-  document
-    .getElementById("global-details-server-btn")
-    .addEventListener("click", () => {
-      const dropdown = document.getElementById("global-dropdown");
-      const index = parseInt(dropdown.dataset.index);
-      if (!isNaN(index)) {
-        openServerDetailsModal(index);
-        dropdown.classList.add("hidden");
-      }
-    });
-
   document
     .getElementById("close-server-details-modal-btn")
     .addEventListener("click", () => {

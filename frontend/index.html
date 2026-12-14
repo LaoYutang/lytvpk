@@ -1242,6 +1242,30 @@
                 <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16 16 4 4"></path></svg>
                 <input id="server-search-input" type="search" class="form-input" placeholder="搜索服务器名称" aria-label="搜索服务器名称" autocomplete="off" spellcheck="false">
               </label>
+              <div class="server-sort">
+                <button id="server-sort-btn" type="button" class="btn btn-secondary"
+                  aria-haspopup="menu" aria-expanded="false" aria-controls="server-sort-menu" title="服务器排序">
+                  <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M7 4v16m-4-4 4 4 4-4M12 5h9m-9 5h7m-7 5h4"></path>
+                  </svg>
+                  <span class="sr-only">排序方式</span>
+                  <span class="server-sort-label">权重</span>
+                  <svg class="icon-svg server-sort-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m6 9 6 6 6-6"></path>
+                  </svg>
+                </button>
+                <div id="server-sort-menu" class="fixed-dropdown hidden" role="menu" aria-label="服务器排序方式">
+                  <button type="button" class="dropdown-item" role="menuitemradio" data-sort="players" aria-checked="false" tabindex="-1">
+                    <span>在线人数</span><small>从多到少</small>
+                  </button>
+                  <button type="button" class="dropdown-item" role="menuitemradio" data-sort="weight" aria-checked="true" tabindex="-1">
+                    <span>权重</span><small>从大到小</small>
+                  </button>
+                  <button type="button" class="dropdown-item" role="menuitemradio" data-sort="name" aria-checked="false" tabindex="-1">
+                    <span>名称</span><small>A 到 Z（拼音）</small>
+                  </button>
+                </div>
+              </div>
               <button
                 id="refresh-all-servers-btn"
                 class="btn btn-secondary server-toolbar-refresh"
