@@ -1,6 +1,6 @@
 import { workshopDeps } from "./deps.js";
 import { appendInstalledBadge } from "./installed.js";
-import { getAPILineSnapshot, isCurrentAPILine, subscribeAPILineChange } from "../../core/api-line.js";
+import { getWorkshopRoute, isCurrentWorkshopRoute, subscribeWorkshopRouteChange, workshopImageURL } from "../../core/workshop-connection.js";
 import { createWorkshopRequestError } from "./request-error.js";
 import { appendWorkshopDetailId } from "./detail-id.js";
 import { getWorkshopDetailScrollTop, restoreWorkshopDetailScroll } from "./detail-scroll.js";
@@ -35,7 +35,7 @@ import {
 let detailRequestSequence = 0;
 let detailViewSequence = 0;
 
-subscribeAPILineChange(() => {
+subscribeWorkshopRouteChange(() => {
   detailRequestSequence++;
   const view = document.getElementById("browser-detail-view");
   resetWorkshopDetailView(view);
@@ -107,7 +107,7 @@ export function resetWorkshopDetailView(detailView) {
 
 function getDetailPreviewUrl(detail) {
   const images = getWorkshopPreviewImages(detail);
-  return images[0] || detail.preview_url || "assets/images/no-preview.png";
+  return images[0] || workshopImageURL(detail.preview_url) || "assets/images/no-preview.png";
 }
 
 function renderDetailBackButton(parentDetail) {
@@ -274,7 +274,7 @@ function renderChildItemsSection({ title, items, showDownload = true, emptyText 
           .map((child) => {
             const childId = getWorkshopItemId(child);
             const childTitle = child.title || `工坊 #${childId}`;
-            const previewUrl = child.preview_url || "assets/images/no-preview.png";
+            const previewUrl = workshopImageURL(child.preview_url) || "assets/images/no-preview.png";
             const downloadButton = showDownload
               ? `
                 <button class="btn btn-secondary btn-small collection-child-download-btn" type="button" data-workshop-id="${escapeHtml(childId)}" aria-label="下载 ${escapeHtml(childTitle)}">
@@ -539,10 +539,10 @@ function renderWorkshopDetail(detail, options = {}) {
 }
 
 export async function openWorkshopDetail(item, options = {}) {
-  const line = getAPILineSnapshot();
+  const line = getWorkshopRoute();
   const sequence = ++detailRequestSequence;
   const requestedWorkshopId = item?.publishedfileid;
-  const isCurrentRequest = () => isCurrentAPILine(line) && sequence === detailRequestSequence;
+  const isCurrentRequest = () => isCurrentWorkshopRoute(line) && sequence === detailRequestSequence;
   const detailView = document.getElementById("browser-detail-view");
   if (!detailView) return;
   const browserBody = detailView.closest(".browser-body");
@@ -663,7 +663,10 @@ function formatDescription(text) {
 
   html = html.replace(
     /\[img\](.*?)\[\/img\]/gi,
-    '<img src="$1" class="bbcode-img" loading="lazy" />'
+    (_, escaped) => {
+      const source = workshopImageURL(escaped.replace(/&amp;/g, "&"));
+      return source ? `<img src="${escapeHtml(source)}" class="bbcode-img" loading="lazy" />` : "";
+    }
   );
 
   html = html.replace(/\[list\](.*?)\[\/list\]/gis, (match, content) => {

@@ -5,8 +5,10 @@ import { openWorkshopDetail } from "./detail.js";
 import { getWorkshopPreviewImages } from "./detail-images.js";
 import { formatNumber, getWorkshopItemId } from "./utils.js";
 import { appendInstalledBadge } from "./installed.js";
+import { originalWorkshopImageURL, subscribeWorkshopProxyChange, workshopImageURL } from "../../core/workshop-connection.js";
 
 let watchLaterItems = [];
+subscribeWorkshopProxyChange(renderWatchLaterDrawer);
 
 const WATCH_LATER_PLACEHOLDER_SVG = `
   <svg viewBox="0 0 160 90" aria-hidden="true">
@@ -50,7 +52,7 @@ function normalizeWatchLaterItems(items) {
     .map((item) => ({
       publishedfileid: String(item.publishedfileid),
       title: item.title || `工坊 #${item.publishedfileid}`,
-      preview_url: item.preview_url || "",
+      preview_url: originalWorkshopImageURL(item.preview_url),
       views: item.views || 0,
       subscriptions: item.subscriptions || 0,
       favorited: item.favorited || 0,
@@ -70,7 +72,7 @@ export function createWatchLaterItem(detail) {
   return {
     publishedfileid: getWorkshopItemId(detail),
     title: detail.title || `工坊 #${detail.publishedfileid}`,
-    preview_url: images[0] || detail.preview_url || "",
+    preview_url: originalWorkshopImageURL(images[0] || detail.preview_url),
     views: detail.views || 0,
     subscriptions: detail.subscriptions || 0,
     favorited: detail.favorited || 0,
@@ -170,7 +172,7 @@ export function renderWatchLaterDrawer() {
     thumb.className = "watch-later-thumb";
     thumb.innerHTML = WATCH_LATER_PLACEHOLDER_SVG;
 
-    const imageUrl = getFreshWatchLaterPreview(item);
+    const imageUrl = workshopImageURL(getFreshWatchLaterPreview(item));
     if (imageUrl) {
       const img = document.createElement("img");
       img.src = imageUrl;

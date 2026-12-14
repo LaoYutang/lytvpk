@@ -31,7 +31,7 @@ func WorkshopMCPImageSource(source string) (string, bool) {
 // obtained from validated Workshop metadata.
 func (s *ImageProxyServer) FetchWorkshopMCPImage(ctx context.Context, source string, preferIP bool, edge int) ([]byte, string, error) {
 	var ip string
-	if preferIP && s.selector != nil {
+	if preferIP && s.selector != nil && s.thumbnails.imageRoute().transport == nil {
 		candidate := s.selector.workshopMCPPreferredIP(ctx)
 		if addr, err := netip.ParseAddr(candidate); err == nil && isPublicWorkshopIP(addr) {
 			ip = addr.Unmap().String()
@@ -66,6 +66,20 @@ func (s *workshopThumbnailProxy) fetchMCPImage(ctx context.Context, source, ip s
 	if !ok || (edge != workshopThumbnailEdge && edge != 960) {
 		return nil, "", errors.New("unsupported Workshop preview")
 	}
+	// Selection may have finished after a proxy change. Snapshot again before
+	// fetching. Only canonical HTTPS Steam URLs reach the proxy, with no local
+	// DNS lookup, preferred endpoint or direct fallback.
+	route := s.imageRoute()
+	if route.transport != nil {
+		ip = ""
+		fetch = func(ctx context.Context, target *url.URL, _ string) (*http.Response, error) {
+			resp, err := s.fetch(ctx, target, route, "", workshopThumbnailFetchTimeout)
+			if err != nil {
+				return nil, WorkshopProxyError(err)
+			}
+			return resp, nil
+		}
+	}
 	dimension := strconv.Itoa(edge)
 	target.RawQuery = "imw=" + dimension + "&imh=" + dimension + "&ima=fit&impolicy=Letterbox"
 	ctx, cancel := context.WithTimeout(ctx, workshopThumbnailFetchTimeout+workshopThumbnailFrameTimeout)
@@ -78,21 +92,21 @@ func (s *workshopThumbnailProxy) fetchMCPImage(ctx context.Context, source, ip s
 	}
 	if ip != "" {
 		preferredCtx, stopPreferred := context.WithTimeout(ctx, 5*time.Second)
-		data, mime, retry, err := s.readMCPImage(preferredCtx, target, ip, edge, fetch)
+		data, mime, retry, err := s.readMCPImage(preferredCtx, target, ip, edge, route.generation, fetch)
 		stopPreferred()
 		if !retry || ctx.Err() != nil {
 			return data, mime, err
 		}
 	}
-	data, mime, _, err := s.readMCPImage(ctx, target, "", edge, fetch)
+	data, mime, _, err := s.readMCPImage(ctx, target, "", edge, route.generation, fetch)
 	return data, mime, err
 }
 
-func (s *workshopThumbnailProxy) readMCPImage(ctx context.Context, target *url.URL, ip string, edge int, fetch func(context.Context, *url.URL, string) (*http.Response, error)) ([]byte, string, bool, error) {
+func (s *workshopThumbnailProxy) readMCPImage(ctx context.Context, target *url.URL, ip string, edge int, generation uint64, fetch func(context.Context, *url.URL, string) (*http.Response, error)) ([]byte, string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", false, err
 	}
-	key := workshopThumbnailCacheKey{url: target.String(), ip: ip}
+	key := workshopThumbnailCacheKey{url: target.String(), ip: ip, generation: generation}
 	if cached, ok := s.mcpCache.Get(key); ok && time.Now().Before(cached.expires) {
 		return cached.data, cached.mime, false, nil
 	}

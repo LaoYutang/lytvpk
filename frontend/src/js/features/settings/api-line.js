@@ -34,18 +34,18 @@ export async function appendAPILineSettings(container, {
     if (isCurrentPage()) {
       const error = element("div", "setting-card settings-dns-error", "读取线路设置失败，请重新打开设置。");
       error.setAttribute("role", "alert");
-      panel.append(error);
+      (panel.querySelector("#settings-network-direct") || panel).append(error);
     }
     return;
   }
   if (!isCurrentPage()) return;
 
   confirmedLine = savedLine;
-  form = element("form", "setting-card settings-dns-card");
+  form = element("form", "settings-dns-card");
   form.id = "settings-api-line-form";
   form.append(
-    element("div", "setting-card-title", "API 线路"),
-    element("div", "setting-row-desc", "修改线路后，新请求使用所选线路；进行中的请求保持原线路。"),
+    element("div", "setting-row-label settings-network-heading", "工坊 API 线路"),
+    element("div", "setting-row-desc", "切换线路后，新请求使用所选线路，进行中的请求保持原线路。"),
   );
   const modes = element("div", "setting-radio-group setting-indent");
   const radios = [["primary", "主线路"], ["backup", "备用线路"]].map(([value, title]) => {
@@ -68,7 +68,7 @@ export async function appendAPILineSettings(container, {
   status.setAttribute("role", "status");
   status.hidden = true;
   form.append(modes, error, status);
-  panel.append(form);
+  (panel.querySelector("#settings-network-direct") || panel).append(form);
 
   let saving = false;
   activeCard = {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { setAPILineState } from "../src/js/core/api-line.js";
+import { setWorkshopProxyState } from "../src/js/core/workshop-connection.js";
 import { setWorkshopInstallationState } from "../src/js/features/workshop/installed.js";
 
 const modalUrl = new URL("../src/js/features/downloads/workshop-modal.js", import.meta.url).href;
@@ -181,6 +182,18 @@ test("editing input or restoring history prevents a pending parse from replacing
   assert.deepEqual(calls.history, []);
   await downloadWorkshopFile();
   assert.equal(calls.tasks[0].details.publishedfileid, "666666");
+});
+
+test("proxy download ignores IP selection and preserves the original URL", async (t) => {
+  const select = t.mock.method(globalThis.__workshopFlowTest, "IsSelectingIP", async () => false);
+  setWorkshopProxyState({ enabled: true, type: "socks5", host: "localhost", port: 1080 });
+  t.after(() => setWorkshopProxyState({ enabled: false }));
+  config.workshopPreferredIP = true;
+  input("download-url").value = "https://example.com/file.vpk";
+  assert.equal(await downloadWorkshopFile(), 1);
+  assert.equal(select.mock.callCount(), 0);
+  assert.equal(calls.tasks[0].details.file_url, "https://example.com/file.vpk");
+  assert.equal(calls.tasks[0].optimized, false);
 });
 
 test("download locks the button synchronously and snapshots direct URL and config before waiting", async () => {

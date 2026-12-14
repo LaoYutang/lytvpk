@@ -238,21 +238,14 @@ func buildDownloadTransport(bestIP string, downloadUrl string) *http.Transport {
 	return transport
 }
 
-// downloadWorker processes blocks from the queue, reusing a single http.Client per worker
+// Workers share the attempt's immutable client and its connection pool.
 func (a *App) downloadWorker(
-	_ int,
 	bm *BlockManager,
 	file *os.File,
 	downloadUrl string,
-	bestIP string,
-	restricted bool,
+	client workshopTransferClient,
 ) {
 	const maxRetries = 3
-
-	// One client per worker so connections can be reused across blocks via HTTP keep-alive
-	transport := buildDownloadTransport(bestIP, downloadUrl)
-	defer transport.CloseIdleConnections()
-	client := newWorkshopDownloadClient(transport, 0, restricted)
 
 	for {
 		block, ok := bm.NextBlock()
@@ -278,7 +271,7 @@ func (a *App) downloadWorker(
 
 			lastErr = err
 
-			if errors.Is(err, errRangeNotSupported) {
+			if errors.Is(err, errRangeNotSupported) || errors.Is(err, errDownloadProxy) || errors.Is(err, errMCPWorkshopDownloadURL) {
 				bm.MarkFailed(block, err)
 				bm.cancel()
 				return
@@ -302,7 +295,7 @@ func (a *App) downloadBlock(
 	ctx context.Context,
 	block *Block,
 	file *os.File,
-	client *http.Client,
+	client workshopTransferClient,
 	downloadUrl string,
 	bm *BlockManager,
 ) (resultErr error) {

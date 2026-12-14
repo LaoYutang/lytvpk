@@ -1,11 +1,8 @@
-import { appendWorkshopDNSSettings } from "./workshop-dns.js";
-import { appendAPILineSettings } from "./api-line.js";
-import { appendPreferredIPSettings } from "./preferred-ip.js";
-import { appendDownloadLimitSettings } from "./download-limit.js";
+import { appendNetworkSettings } from "./workshop-proxy.js";
 import { appendServerViewSettings } from "./server-view.js";
 import { appendAIToolsPanel } from "./ai-tools.js";
 export { loadIPOptionsForDropdown } from "./preferred-ip.js";
-import { getAPILineSnapshot, isCurrentAPILine } from "../../core/api-line.js";
+import { getWorkshopRoute, isCurrentWorkshopRoute } from "../../core/workshop-connection.js";
 import { showWorkshopRequestError } from "../workshop/request-error.js";
 import { showWorkshopUpdateResult } from "../update/workshop-check.js";
 
@@ -32,6 +29,9 @@ export async function renderSettingsPage({
   SetSnapshotDirectory,
   OpenSnapshotDirectory,
   GetWorkshopIPSettings,
+  GetWorkshopProxyConfig,
+  SetWorkshopProxyConfig,
+  TestWorkshopProxy,
   GetWorkshopDNSConfig,
   SetWorkshopDNSConfig,
   GetAPILine,
@@ -229,9 +229,11 @@ export async function renderSettingsPage({
     showNotification,
     showError,
   });
-  const ipForm = await appendPreferredIPSettings(layout, {
+  await appendNetworkSettings(layout, {
     isCurrentRender: isCurrentPage,
-    deferCandidateLoad: true,
+    GetWorkshopProxyConfig,
+    SetWorkshopProxyConfig,
+    TestWorkshopProxy,
     GetWorkshopIPSettings,
     SetWorkshopIPSettings,
     ReselectWorkshopIP,
@@ -242,28 +244,13 @@ export async function renderSettingsPage({
     GetCurrentBestIPOption,
     EventsOn,
     showNotification,
-  });
-  if (!isCurrentPage()) return;
-  appendDownloadLimitSettings(layout, {
-    isCurrentRender: isCurrentPage,
-    showNotification,
     showError,
-  });
-  await appendAPILineSettings(layout, {
-    isCurrentRender: isCurrentPage,
     GetAPILine,
     SetAPILine,
-    showNotification,
-  });
-  if (!isCurrentPage()) return;
-  await appendWorkshopDNSSettings(layout, {
-    isCurrentRender: isCurrentPage,
     GetWorkshopDNSConfig,
     SetWorkshopDNSConfig,
-    showNotification,
   });
   if (!isCurrentPage()) return;
-  void ipForm?.loadIPOptions?.();
 
   await appendSnapshotStoragePanel(layout, {
     isCurrentRender: isCurrentPage,
@@ -436,11 +423,11 @@ function bindSettingsPage(deps) {
       manualCheckBtn.replaceChildren(spinner, document.createTextNode(" 检测中..."));
       manualCheckBtn.style.pointerEvents = "none";
     }
-    const snapshot = getAPILineSnapshot();
+    const snapshot = getWorkshopRoute();
     const line = snapshot.line;
     try {
       const result = await deps.CheckModUpdates();
-      if (!isCurrentAPILine(snapshot)) return;
+      if (!isCurrentWorkshopRoute(snapshot)) return;
       if (showWorkshopUpdateResult(result, { line, onRetry: runManualUpdateCheck, notify: deps.showNotification, announceSuccess: true })) {
         const config = deps.getConfig();
         config.lastUpdateCheckTime = String(Date.now());
@@ -448,7 +435,7 @@ function bindSettingsPage(deps) {
       }
       await deps.refreshFilesKeepFilter();
     } catch (err) {
-      if (!isCurrentAPILine(snapshot)) return;
+      if (!isCurrentWorkshopRoute(snapshot)) return;
       showWorkshopRequestError({
         title: "更新检查未完成",
         error: err,

@@ -45,7 +45,7 @@ func (a *App) runModUpdateCheck(fromSetting bool) UpdateCheckResult {
 	if a.ctx != nil {
 		if fromSetting {
 			a.mu.RLock()
-			fromSetting = a.workshopUpdateCheckEnabled && a.workshopMetaEnabled && a.apiGeneration == operation.generation && a.apiLineLocked() == operation.line
+			fromSetting = a.workshopUpdateCheckEnabled && a.workshopMetaEnabled && a.apiGeneration == operation.generation && a.workshopLineLocked() == operation.line
 			a.mu.RUnlock()
 		}
 		runtime.EventsEmit(a.ctx, "mod_update_check_complete", result, fromSetting)
@@ -226,7 +226,7 @@ func fetchWorkshopUpdates(operation apiOperation, ids []string) (map[string]work
 	response, err := operation.clients.browser.R().SetContext(operation.ctx).SetResponseBodyLimit(64<<10).
 		SetQueryParam("ids", strings.Join(ids, ",")).Get(operation.endpoints.WorkshopBaseURL + "/updates")
 	if err != nil {
-		return nil, network.NewAPIRequestError(operation.line, err)
+		return nil, operation.requestError(err)
 	}
 	if response.StatusCode() != http.StatusOK {
 		return nil, network.NewAPIStatusError(operation.line, response.StatusCode(), response.Header().Get("Retry-After"))

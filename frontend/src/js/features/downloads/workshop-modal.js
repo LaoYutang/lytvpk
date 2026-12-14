@@ -2,7 +2,7 @@ import { switchAppPage } from "../../core/ui-shell.js";
 import { appendInstalledBadge } from "../workshop/installed.js";
 import { showError, showNotification, showInfo } from "../../core/toast.js";
 import { getConfig } from "../../core/config.js";
-import { getAPILineSnapshot, isCurrentAPILine, subscribeAPILineChange } from "../../core/api-line.js";
+import { getWorkshopRoute, isCurrentWorkshopRoute, subscribeWorkshopRouteChange, isWorkshopProxyEnabled, workshopImageURL } from "../../core/workshop-connection.js";
 import { escapeHtml } from "../../core/utils.js";
 import { createWorkshopRequestError } from "../workshop/request-error.js";
 import { refreshTaskList } from "./task-list.js";
@@ -48,7 +48,7 @@ const submittingButtons = new WeakSet();
 const workshopCache = new Map();
 const CACHE_DURATION = 3600 * 1000;
 
-subscribeAPILineChange(() => {
+subscribeWorkshopRouteChange(() => {
   invalidateWorkshopParse();
   workshopCache.clear();
   currentWorkshopResult = null;
@@ -281,11 +281,11 @@ export async function checkWorkshopUrl() {
   const downloadUrlInput = document.getElementById("download-url");
 
   cancelDownloadFeedback();
-  const line = getAPILineSnapshot();
+  const line = getWorkshopRoute();
   const cacheKey = `${line.line}:${line.generation}:${url}`;
   const requestSequence = ++workshopParseSequence;
   const isCurrentRequest = () =>
-    isCurrentAPILine(line) && requestSequence === workshopParseSequence && input.value.trim() === url;
+    isCurrentWorkshopRoute(line) && requestSequence === workshopParseSequence && input.value.trim() === url;
   if (!parseButtonContent) {
     parseButtonContent = [...checkBtn.childNodes];
   }
@@ -343,7 +343,7 @@ export async function checkWorkshopUrl() {
       workshopParseErrorVisible = true;
     }
   } finally {
-    if (isCurrentAPILine(line) && requestSequence === workshopParseSequence) {
+    if (isCurrentWorkshopRoute(line) && requestSequence === workshopParseSequence) {
       restoreParseButton();
     }
   }
@@ -460,7 +460,7 @@ function renderWorkshopItem(details, groupIndex, itemIndex, collectionGroup = fa
   const creatorHtml = details.creator && details.creator.trim() !== ""
     ? `<p><strong>作者:</strong> <span>${escapeHtml(details.creator)}</span></p>`
     : "";
-  const previewUrl = details.preview_url || "";
+  const previewUrl = workshopImageURL(details.preview_url);
   const itemTypeLabel = isMain ? "主物品" : collectionGroup ? "合集" : "子物品";
   const title = details.title || itemTypeLabel;
   const filename = details.filename || "";
@@ -587,8 +587,7 @@ async function startDownloadItems(items, successMessage, button) {
     return 0;
   }
 
-  const config = getConfig();
-  const useOptimizedIP = config.workshopPreferredIP || false;
+  const preferredIP = Boolean(getConfig().workshopPreferredIP);
   const origin = captureDownloadOrigin(button);
   const submission = beginDownloadSubmission(origin);
   if (button) {
@@ -601,7 +600,7 @@ async function startDownloadItems(items, successMessage, button) {
 
   try {
     let waitingNoticeShown = false;
-    while (await IsSelectingIP()) {
+    while (!isWorkshopProxyEnabled() && await IsSelectingIP()) {
       if (!waitingNoticeShown) {
         showNotification("正在优选最佳线路，完成后自动添加下载任务", "info");
         waitingNoticeShown = true;
@@ -611,6 +610,7 @@ async function startDownloadItems(items, successMessage, button) {
 
     for (const details of downloadableItems) {
       try {
+        const useOptimizedIP = !isWorkshopProxyEnabled() && preferredIP;
         const taskId = await StartDownloadTask(details, useOptimizedIP);
         if (!taskId) throw new Error("未返回下载任务编号");
         successCount++;

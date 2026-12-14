@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getAPILineSnapshot, setAPILineState } from "../src/js/core/api-line.js";
+import { setWorkshopProxyState } from "../src/js/core/workshop-connection.js";
 import { createWorkshopRequestError, getWorkshopMetadataWarning, showWorkshopRequestError } from "../src/js/features/workshop/request-error.js";
 
 class Node {
@@ -48,6 +49,19 @@ test("error cards expose the original status and safe detail in an accessible te
   assert.equal(retries, 0);
   card.querySelector(".workshop-request-error__retry").click();
   assert.equal(retries, 1);
+});
+
+test("proxy errors direct users to test the proxy instead of switching API lines", (t) => {
+  const { events } = fixture(t);
+  setWorkshopProxyState({ enabled: true, type: "http", host: "localhost", port: 8080 });
+  t.after(() => setWorkshopProxyState({ enabled: false }));
+  const card = createWorkshopRequestError({ error: "工坊代理请求失败，请检查代理类型、地址、端口及目标服务" });
+  assert.match(card.textContent, /主线路 · 代理模式/);
+  assert.match(card.textContent, /测试代理连接/);
+  assert.match(card.textContent, /代理设置/);
+  assert.doesNotMatch(card.textContent, /设置中切换线路/);
+  card.querySelector(".workshop-request-error__settings").click();
+  assert.deepEqual(events, ["workshop:open-line-settings"]);
 });
 
 test("settings is an explicit navigation event and never changes the selected line", (t) => {

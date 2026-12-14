@@ -19,6 +19,7 @@ hooks.deregister();
 let loaded;
 let writes;
 const initialNetwork = {
+  workshopProxy: { enabled: false, type: "http", host: "", port: 0 },
   apiLine: "primary",
   workshopDNS: { mode: "dnspod", customAddress: "" },
   workshopPreferredIP: true,
@@ -26,6 +27,7 @@ const initialNetwork = {
   workshopIPOperator: "",
 };
 const changedNetwork = {
+  workshopProxy: { enabled: true, type: "socks5", host: "localhost", port: 1080 },
   apiLine: "backup",
   workshopDNS: { mode: "custom", customAddress: "2001:db8::53" },
   workshopPreferredIP: false,
@@ -139,6 +141,7 @@ test("old configuration initialization still loads explicit network settings", a
   };
   const config = await initConfig();
   assert.deepEqual(networkFields(config), {
+    workshopProxy: initialNetwork.workshopProxy,
     apiLine: "primary",
     workshopPreferredIP: false,
     workshopFixedIP: "192.0.2.7",
@@ -178,6 +181,7 @@ test("missing legacy fields keep defaults and network cache snapshots stay detac
   const patch = structuredClone(changedNetwork);
   updateConfigCache(patch);
   patch.workshopDNS.customAddress = "192.0.2.99";
+  patch.workshopProxy.port = 8080;
   const stale = getConfig();
   stale.workshopDNS.mode = "system";
   await saveConfig({ ...stale, filterLayoutMode: "classic" });

@@ -1,4 +1,5 @@
 import { normalizeAPILine, setAPILineState } from "./api-line.js";
+import { setWorkshopProxyState } from "./workshop-connection.js";
 import {
   GetAppConfig,
   GetConfigMigrationVersion,
@@ -25,6 +26,7 @@ const DEFAULT_CONFIG = {
     enableWeapons: false,
   },
   workshopPreferredIP: true,
+  workshopProxy: { enabled: false, type: "http", host: "", port: 0 },
   workshopDNS: { mode: "dnspod", customAddress: "" },
   workshopFixedIP: "",
   workshopIPOperator: "",
@@ -84,6 +86,7 @@ export async function migrateLegacyLocalStorageIfNeeded() {
 export async function initConfig() {
   const config = await GetAppConfig();
   configCache = normalizeConfig(config);
+  setWorkshopProxyState(configCache.workshopProxy);
   setAPILineState(configCache.apiLine);
   return getConfig();
 }
@@ -101,6 +104,7 @@ export function saveConfig(config) {
     // Network cards publish their confirmed values through updateConfigCache.
     // An older general-preference snapshot must not restore any network value.
     apiLine: configCache.apiLine,
+    workshopProxy: configCache.workshopProxy,
     workshopDNS: configCache.workshopDNS,
     workshopPreferredIP: configCache.workshopPreferredIP,
     workshopFixedIP: configCache.workshopFixedIP,
@@ -121,6 +125,7 @@ export function updateConfigCache(patch) {
     ...configCache,
     ...patch,
   });
+  setWorkshopProxyState(configCache.workshopProxy);
   setAPILineState(configCache.apiLine);
   return getConfig();
 }
@@ -142,6 +147,10 @@ function normalizeConfig(config = {}) {
   next.workshopDNS = {
     ...DEFAULT_CONFIG.workshopDNS,
     ...(config.workshopDNS || {}),
+  };
+  next.workshopProxy = {
+    ...DEFAULT_CONFIG.workshopProxy,
+    ...(config.workshopProxy || {}),
   };
   next.savedDirectories = Array.isArray(config.savedDirectories)
     ? config.savedDirectories

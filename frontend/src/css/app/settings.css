@@ -569,6 +569,94 @@ html.dark-mode .setting-indent {
 #settings-panel-network {
   --settings-control-height: 32px;
   --settings-dropdown-width: 108px;
+  scrollbar-gutter: stable;
+}
+
+.settings-connection-title,
+.settings-proxy-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+
+.settings-connection-title .toggle-switch {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  gap: 10px;
+}
+
+.settings-network-heading {
+  font-weight: 600;
+}
+
+#settings-preferred-ip-form {
+  margin-top: var(--spacing-5);
+  padding-top: var(--spacing-5);
+  border-top: 1px solid var(--border-light);
+}
+
+#settings-preferred-ip-form .settings-network-heading {
+  margin-bottom: var(--spacing-3);
+}
+
+.settings-proxy-types,
+.settings-proxy-row {
+  margin-top: var(--spacing-4);
+}
+
+.settings-proxy-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, 17.5%) var(--settings-dropdown-width);
+  align-items: end;
+  gap: var(--spacing-4);
+}
+
+.settings-proxy-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-proxy-field .form-input,
+.settings-proxy-row .btn,
+.settings-proxy-footer .btn {
+  width: 100%;
+  min-width: 0;
+  height: var(--settings-control-height);
+  min-height: var(--settings-control-height);
+  padding: 0 10px;
+  font-family: inherit;
+  font-size: 13px;
+  border-radius: var(--radius-lg);
+}
+
+.settings-proxy-field .form-input:not(:focus) {
+  border-color: var(--border-light);
+  background: var(--bg-card);
+}
+
+.settings-proxy-row .btn-ghost {
+  border: 1px solid var(--border-light);
+  box-shadow: none;
+}
+
+.settings-proxy-footer {
+  margin-top: var(--spacing-5);
+}
+
+.settings-proxy-footer .btn {
+  width: var(--settings-dropdown-width);
+  flex-shrink: 0;
+}
+
+.settings-proxy-footer .btn[hidden] {
+  display: none;
+}
+
+#settings-proxy-status {
+  margin-top: var(--spacing-3);
+  overflow-wrap: anywhere;
 }
 
 .settings-ip-mode-section {

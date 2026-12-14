@@ -82,7 +82,7 @@ func newDownloadTask(details WorkshopFileDetails, rootDir string, useOptimizedIP
 	}
 }
 
-func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downloadUrl string) {
+func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downloadUrl string, proxy network.WorkshopProxyConfig) {
 	completed := false
 	defer func() {
 		if a.finishDownloadRun(task, completed) {
@@ -110,6 +110,22 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 		taskManager.mu.Unlock()
 		a.emitDownloadTaskEvent("task_updated", task)
 	}
+	failTransfer := func(err error) {
+		// A bad proxy on resume says nothing about the saved file version.
+		// Failed tasks discard their temp files, so keep a verified checkpoint paused.
+		if errors.Is(err, errDownloadProxy) {
+			taskManager.mu.Lock()
+			if ctx.Err() == nil && task.Status == "downloading" && task.transfer != nil &&
+				task.transfer.validator != "" && task.DownloadedSize > 0 {
+				task.Status = "pausing"
+				task.Notice = err.Error() + "，已保留下载进度"
+				taskManager.mu.Unlock()
+				return
+			}
+			taskManager.mu.Unlock()
+		}
+		updateStatus("failed", err.Error())
+	}
 
 	if ctx.Err() != nil {
 		return
@@ -130,16 +146,16 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 		return
 	}
 
-	// IP Optimization
+	// A persisted task may still request a cached or fixed IP. Never run the
+	// selector or redirect the proxy's own connection to a CDN address.
 	var bestIP string
-	// Check global preferred IP setting
-	if a.GetWorkshopPreferredIP() {
+	if !proxy.Enabled && a.GetWorkshopPreferredIP() {
 		taskManager.mu.Lock()
 		task.UseOptimizedIP = true
 		taskManager.mu.Unlock()
 	}
 
-	if task.UseOptimizedIP {
+	if !proxy.Enabled && task.UseOptimizedIP {
 		updateStatus("selecting_ip", "")
 		// 使用 proxy.go 相同的优选IP获取逻辑
 		bestIP = network.GlobalIPSelector.GetCachedBestIP()
@@ -153,6 +169,13 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 		return
 	}
 
+	client, err := newWorkshopTransferClient(proxy, bestIP, downloadUrl, task.policy != "")
+	if err != nil {
+		failTransfer(err)
+		return
+	}
+	defer client.CloseIdleConnections()
+
 	// Ensure temp directory exists
 	tempDir := filepath.Join(downloadRoot, "temp")
 	if err := os.MkdirAll(tempDir, 0755); err != nil {
@@ -163,7 +186,11 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 	// First, try to get file size via HEAD request for chunked download decision
 	totalSize := task.TotalSize
 	if totalSize == 0 {
-		totalSize = a.getFileSize(ctx, downloadUrl, bestIP, task.policy != "")
+		totalSize, err = client.getFileSize(ctx, downloadUrl)
+		if err != nil {
+			failTransfer(err)
+			return
+		}
 		if totalSize > 0 {
 			taskManager.mu.Lock()
 			task.TotalSize = totalSize
@@ -186,7 +213,7 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 		fmt.Printf("[Download] Using %d-thread download for %s (Size: %.2f MB)\n",
 			threadCount, task.Filename, float64(totalSize)/1024/1024)
 
-		finalPath, err := a.processChunkedDownload(ctx, task, downloadUrl, bestIP, totalSize, threadCount, tempDir)
+		finalPath, err := a.processChunkedDownload(ctx, task, downloadUrl, client, totalSize, threadCount, tempDir)
 		if err != nil {
 			// Parallel chunks need a strong file identity. If unavailable,
 			// start a fresh single-connection transfer.
@@ -197,6 +224,9 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 				if ctx.Err() == nil && task.Status != "pausing" && task.Status != "cancelling" {
 					task.Status = "pausing"
 					task.Notice = "服务器暂未确认已有分块的版本，已保留进度；稍后可再试继续"
+					if errors.Is(err, errDownloadProxy) {
+						task.Notice = "工坊代理请求失败，已保留进度，请检查代理后继续"
+					}
 				}
 				taskManager.mu.Unlock()
 				return
@@ -210,7 +240,7 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 			} else if ctx.Err() != nil {
 				return
 			} else {
-				updateStatus("failed", err.Error())
+				failTransfer(err)
 				return
 			}
 		} else {
@@ -241,7 +271,7 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 			taskManager.mu.Unlock()
 
 			// Download preview image
-			a.downloadPreviewImage(task, targetPath)
+			client.downloadPreviewImage(task, targetPath)
 
 			// Auto extract for archives
 			a.handleArchiveExtraction(task, targetPath, downloadRoot, updateStatus)
@@ -255,10 +285,10 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 	}
 
 	// Single-thread download (also used when the server rejects byte ranges).
-	tempPath, cd, err := a.downloadSingle(ctx, task, downloadUrl, bestIP, tempDir)
+	tempPath, cd, err := a.downloadSingle(ctx, task, downloadUrl, client, tempDir)
 	if err != nil {
 		if ctx.Err() == nil {
-			updateStatus("failed", err.Error())
+			failTransfer(err)
 		}
 		return
 	}
@@ -322,7 +352,7 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 	taskManager.mu.Unlock()
 
 	// 尝试下载预览图作为同名文件
-	a.downloadPreviewImage(task, targetPath)
+	client.downloadPreviewImage(task, targetPath)
 	targetPath = a.finishWorkshopDownloadInstall(task, targetPath, downloadRoot)
 
 	ext := strings.ToLower(filepath.Ext(targetPath))

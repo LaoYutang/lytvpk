@@ -310,12 +310,20 @@ export function GetWorkshopIPSettings() {
   return window['go']['app']['App']['GetWorkshopIPSettings']();
 }
 
+export function GetWorkshopImageBaseURL() {
+  return window['go']['app']['App']['GetWorkshopImageBaseURL']();
+}
+
 export function GetWorkshopMetaEnabled() {
   return window['go']['app']['App']['GetWorkshopMetaEnabled']();
 }
 
 export function GetWorkshopPreferredIP() {
   return window['go']['app']['App']['GetWorkshopPreferredIP']();
+}
+
+export function GetWorkshopProxyConfig() {
+  return window['go']['app']['App']['GetWorkshopProxyConfig']();
 }
 
 export function GetWorkshopTranslateCustomBaseURL() {
@@ -446,6 +454,10 @@ export function PauseDownloadTask(arg1) {
   return window['go']['app']['App']['PauseDownloadTask'](arg1);
 }
 
+export function PauseDownloadTasks(arg1, arg2) {
+  return window['go']['app']['App']['PauseDownloadTasks'](arg1, arg2);
+}
+
 export function PreviewSnapshotRestore(arg1) {
   return window['go']['app']['App']['PreviewSnapshotRestore'](arg1);
 }
@@ -478,8 +490,16 @@ export function ResumeDownloadTask(arg1) {
   return window['go']['app']['App']['ResumeDownloadTask'](arg1);
 }
 
+export function ResumeDownloadTasks(arg1) {
+  return window['go']['app']['App']['ResumeDownloadTasks'](arg1);
+}
+
 export function RetryDownloadTask(arg1) {
   return window['go']['app']['App']['RetryDownloadTask'](arg1);
+}
+
+export function RetryFailedDownloadTasks(arg1) {
+  return window['go']['app']['App']['RetryFailedDownloadTasks'](arg1);
 }
 
 export function RetryPanelMapUpload(arg1) {
@@ -614,6 +634,10 @@ export function SetWorkshopPreferredIP(arg1) {
   return window['go']['app']['App']['SetWorkshopPreferredIP'](arg1);
 }
 
+export function SetWorkshopProxyConfig(arg1) {
+  return window['go']['app']['App']['SetWorkshopProxyConfig'](arg1);
+}
+
 export function SetWorkshopTranslateCustomAPIKey(arg1) {
   return window['go']['app']['App']['SetWorkshopTranslateCustomAPIKey'](arg1);
 }
@@ -660,6 +684,10 @@ export function SubmitProblemModScanResult(arg1) {
 
 export function TestMirrorsLatency(arg1) {
   return window['go']['app']['App']['TestMirrorsLatency'](arg1);
+}
+
+export function TestWorkshopProxy(arg1) {
+  return window['go']['app']['App']['TestWorkshopProxy'](arg1);
 }
 
 export function ToggleVPKFile(arg1) {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { setAPILineState } from "../src/js/core/api-line.js";
+import { setWorkshopProxyState } from "../src/js/core/workshop-connection.js";
 import { workshopDeps } from "../src/js/features/workshop/deps.js";
 import { browserState, resetWorkshopPaging } from "../src/js/features/workshop/state.js";
 
@@ -138,6 +139,25 @@ test.after(() => {
 function element(id) { return document.getElementById(id); }
 function item(id, title = id) { return { publishedfileid: id, title, tags: [], description: "" }; }
 async function settle() { for (let i = 0; i < 5; i++) await Promise.resolve(); }
+
+test("proxy activation clears cached items, ignores old requests and skips preferred IP checks", async (t) => {
+  const old = Promise.withResolvers();
+  workshopDeps.FetchWorkshopList = () => old.promise;
+  const loading = loadWorkshopList();
+  await settle();
+  browserState.data = [item("previous")];
+  setWorkshopProxyState({ enabled: true, type: "http", host: "localhost", port: 8080 });
+  t.after(() => setWorkshopProxyState({ enabled: false }));
+  assert.deepEqual(browserState.data, []);
+  old.resolve({ items: [item("old")] });
+  await loading;
+  assert.deepEqual(browserState.data, []);
+  const check = t.mock.method(workshopDeps, "IsSelectingIP", async () => false);
+  workshopDeps.FetchWorkshopList = async () => ({ items: [item("proxied")] });
+  await loadWorkshopList();
+  assert.equal(check.mock.callCount(), 0);
+  assert.equal(browserState.data[0].title, "proxied");
+});
 
 test("an old list success and finally cannot replace a new line's pending view", async () => {
   const old = Promise.withResolvers();

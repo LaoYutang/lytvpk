@@ -1,12 +1,14 @@
 package network
 
 import (
-	"context"
+	"bufio"
+	"crypto/subtle"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -53,12 +55,39 @@ func (s *ImageProxyServer) Start() error {
 	return nil
 }
 
-// GetProxyUrl 将原始URL转换为代理URL
-func (s *ImageProxyServer) GetProxyUrl(originalUrl string) string {
-	if s.port == 0 {
-		return originalUrl
+// Close releases the session's loopback listener and its proxy connection pool.
+func (s *ImageProxyServer) Close() error {
+	if s.server == nil {
+		return nil
 	}
-	return fmt.Sprintf("http://127.0.0.1:%d/proxy?url=%s", s.port, url.QueryEscape(originalUrl))
+	err := s.server.Close()
+	if route := s.thumbnails.imageRoute(); route.transport != nil {
+		route.transport.CloseIdleConnections()
+	}
+	return err
+}
+
+// IsLocalPort identifies the loopback listener to prevent proxying it to itself.
+func (s *ImageProxyServer) IsLocalPort(port int) bool {
+	return s != nil && port > 0 && port == s.port
+}
+
+// WorkshopImageBaseURL is valid only for this app session. The caller must
+// URL-encode the original Steam image URL before appending it.
+func (s *ImageProxyServer) WorkshopImageBaseURL() string {
+	if s == nil || s.port <= 0 || s.port > 65535 || s.thumbnails == nil {
+		return ""
+	}
+	return "http://127.0.0.1:" + strconv.Itoa(s.port) + "/proxy?token=" + s.thumbnails.token + "&url="
+}
+
+// GetProxyUrl never exposes a raw remote URL when the listener is unavailable.
+func (s *ImageProxyServer) GetProxyUrl(source string) string {
+	base := s.WorkshopImageBaseURL()
+	if base == "" || !IsWorkshopImageURL(source) {
+		return ""
+	}
+	return base + url.QueryEscape(source)
 }
 
 // WorkshopThumbnailURL provides a bounded Steam thumbnail for a known-large list cover.
@@ -66,93 +95,75 @@ func (s *ImageProxyServer) WorkshopThumbnailURL(source string, preferIP bool) st
 	return s.thumbnails.url(s.port, source, preferIP)
 }
 
+// IsWorkshopImageURL allows original previews with Steam image sizing parameters.
+// MCP and reduced covers additionally require a canonical, query-free UGC path.
+func IsWorkshopImageURL(source string) bool {
+	if len(source) > 2048 {
+		return false
+	}
+	target, err := url.Parse(source)
+	return err == nil && target.Scheme == "https" && target.User == nil &&
+		target.Fragment == "" && target.Path != "" && isWorkshopThumbnailHost(strings.ToLower(target.Host))
+}
+
+// Shared session check for both image endpoints. Do not expose the request
+// URL, which contains the session token, in error responses or logs.
+func (s *workshopThumbnailProxy) imageParams(w http.ResponseWriter, r *http.Request) url.Values {
+	if len(r.URL.RawQuery) > 8192 {
+		http.NotFound(w, r)
+		return nil
+	}
+	host, _, hostErr := net.SplitHostPort(r.Host)
+	params, queryErr := url.ParseQuery(r.URL.RawQuery)
+	if hostErr != nil || host != "127.0.0.1" || queryErr != nil || len(params["token"]) != 1 ||
+		subtle.ConstantTimeCompare([]byte(params.Get("token")), []byte(s.token)) != 1 {
+		http.NotFound(w, r)
+		return nil
+	}
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return nil
+	}
+	return params
+}
+
 func (s *ImageProxyServer) handleProxy(w http.ResponseWriter, r *http.Request) {
-	targetUrlStr := r.URL.Query().Get("url")
-	if targetUrlStr == "" {
-		http.Error(w, "Missing url parameter", http.StatusBadRequest)
+	params := s.thumbnails.imageParams(w, r)
+	if params == nil {
 		return
 	}
-
-	targetUrl, err := url.Parse(targetUrlStr)
-	if err != nil {
-		http.Error(w, "Invalid url", http.StatusBadRequest)
+	source := params.Get("url")
+	if len(params) != 2 || len(params["url"]) != 1 || !IsWorkshopImageURL(source) {
+		http.Error(w, "Invalid image parameters", http.StatusBadRequest)
 		return
 	}
-
-	// 获取优选IP
-	// 注意：这里我们使用 IPSelector 的缓存结果
-	// 如果没有优选IP，就直接连接
-	bestIP := s.selector.GetCachedBestIP()
-
-	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   30 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          100,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-	}
-
-	// 如果有优选IP，强制使用该IP连接
-	if bestIP != "" {
-		dialer := &net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}
-		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, _ := net.SplitHostPort(addr)
-			// 只对目标主机使用优选IP
-			if host == targetUrl.Hostname() {
-				return dialer.DialContext(ctx, network, net.JoinHostPort(bestIP, port))
-			}
-			return dialer.DialContext(ctx, network, addr)
-		}
-	}
-
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   30 * time.Second,
-	}
-
-	req, err := http.NewRequest("GET", targetUrlStr, nil)
+	target, _ := url.Parse(source)
+	route := s.thumbnails.imageRoute()
+	resp, err := s.thumbnails.fetch(r.Context(), target, route, route.preferredIP(s.selector, true), 30*time.Second)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	// 复制请求头
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-	req.Header.Set("Referer", "https://steamcommunity.com/")
-
-	// Log the request
-	startTime := time.Now()
-	fmt.Printf("[Proxy] %s %s -> ", req.Method, targetUrlStr)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		fmt.Printf("ERROR: %v\n", err)
-		http.Error(w, fmt.Sprintf("Proxy error: %v", err), http.StatusBadGateway)
+		http.Error(w, "Image unavailable", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
-
-	fmt.Printf("%d (%v)\n", resp.StatusCode, time.Since(startTime))
-
-	// 复制响应头
-	for k, v := range resp.Header {
-		// 跳过一些可能引起问题的头
-		if strings.EqualFold(k, "Content-Encoding") {
-			continue
-		}
-		for _, val := range v {
-			w.Header().Add(k, val)
-		}
+	// A redirect must never reach the WebView. Forward only actual images and
+	// build fresh response headers, excluding Location, cookies and credentials.
+	if resp.StatusCode != http.StatusOK {
+		http.Error(w, "Image unavailable", http.StatusBadGateway)
+		return
 	}
-	w.WriteHeader(resp.StatusCode)
-
-	io.Copy(w, resp.Body)
+	body := bufio.NewReader(resp.Body)
+	header, _ := body.Peek(512)
+	mime := http.DetectContentType(header)
+	if !strings.HasPrefix(mime, "image/") {
+		http.Error(w, "Invalid image", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	if resp.ContentLength >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+	}
+	_, _ = io.Copy(w, body)
 }

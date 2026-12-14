@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"vpk-manager/internal/network"
-
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // WorkshopBrowserService 处理创意工坊浏览相关的逻辑
@@ -189,11 +187,7 @@ func setWorkshopCache(key string, data interface{}) {
 func (a *App) cacheWorkshopAPIResult(operation apiOperation, key string, data interface{}) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	line := a.apiLine
-	if line == "" {
-		line = network.APILinePrimary
-	}
-	if line != operation.line || a.apiGeneration != operation.generation {
+	if a.workshopLineLocked() != operation.line || a.apiGeneration != operation.generation {
 		return
 	}
 	setWorkshopCache(key, data)
@@ -213,7 +207,8 @@ func (a *App) fetchWorkshopListWithOperation(operation apiOperation, opts Worksh
 	if rows.Response.PublishedFileDetails != nil {
 		result.Items = make([]WorkshopPreviewItem, len(rows.Response.PublishedFileDetails))
 	}
-	preferredIP := a.GetWorkshopPreferredIP()
+	proxyEnabled := a.GetWorkshopProxyConfig().Enabled
+	preferredIP := !proxyEnabled && a.GetWorkshopPreferredIP()
 	for i, row := range rows.Response.PublishedFileDetails {
 		item := row.WorkshopPreviewItem
 		if row.Views != nil {
@@ -230,8 +225,8 @@ func (a *App) fetchWorkshopListWithOperation(operation apiOperation, opts Worksh
 		if item.ThumbnailLimited && a.proxyServer != nil {
 			item.ThumbnailURL = a.proxyServer.WorkshopThumbnailURL(item.PreviewUrl, preferredIP)
 		}
-		if preferredIP {
-			item.PreviewUrl = a.processWorkshopImage(item.PreviewUrl)
+		if proxyEnabled || preferredIP {
+			item.PreviewUrl = a.processWorkshopImage(item.PreviewUrl, proxyEnabled)
 		}
 		result.Items[i] = item
 	}
@@ -270,10 +265,7 @@ func (a *App) fetchWorkshopListRawWithOperation(operation apiOperation, opts Wor
 	resp, err := req.Get(operation.endpoints.WorkshopBaseURL + "/list")
 
 	if err != nil {
-		if a.ctx != nil {
-			runtime.LogErrorf(a.ctx, "Failed to fetch workshop list: %v", err)
-		}
-		return nil, network.NewAPIRequestError(operation.line, err)
+		return nil, operation.requestError(err)
 	}
 
 	if resp.StatusCode() != http.StatusOK {
@@ -335,7 +327,7 @@ func (a *App) fetchWorkshopDetailSourceWithOperation(operation apiOperation, id 
 
 	resp, err := req.Get(operation.endpoints.WorkshopBaseURL + "/detail")
 	if err != nil {
-		return steamWorkshopDetail{}, network.NewAPIRequestError(operation.line, err)
+		return steamWorkshopDetail{}, operation.requestError(err)
 	}
 
 	if resp.StatusCode() != http.StatusOK {
@@ -355,7 +347,8 @@ func (a *App) fetchWorkshopDetailSourceWithOperation(operation apiOperation, id 
 }
 
 func (a *App) processWorkshopDetailImages(item WorkshopItemDetail) WorkshopItemDetail {
-	if !a.GetWorkshopPreferredIP() {
+	proxyEnabled := a.GetWorkshopProxyConfig().Enabled
+	if !proxyEnabled && !a.GetWorkshopPreferredIP() {
 		return item
 	}
 
@@ -363,22 +356,31 @@ func (a *App) processWorkshopDetailImages(item WorkshopItemDetail) WorkshopItemD
 	item.Previews = append([]WorkshopPreviewImage(nil), item.Previews...)
 	item.ChildItems = append([]WorkshopPreviewItem(nil), item.ChildItems...)
 	item.RequiredItems = append([]WorkshopPreviewItem(nil), item.RequiredItems...)
-	item.PreviewUrl = a.processWorkshopImage(item.PreviewUrl)
+	item.PreviewUrl = a.processWorkshopImage(item.PreviewUrl, proxyEnabled)
 	for i := range item.Previews {
-		item.Previews[i].PreviewUrl = a.processWorkshopImage(item.Previews[i].PreviewUrl)
+		item.Previews[i].PreviewUrl = a.processWorkshopImage(item.Previews[i].PreviewUrl, proxyEnabled)
 	}
-	for i := range item.ChildItems {
-		item.ChildItems[i].PreviewUrl = a.processWorkshopImage(item.ChildItems[i].PreviewUrl)
-	}
-	for i := range item.RequiredItems {
-		item.RequiredItems[i].PreviewUrl = a.processWorkshopImage(item.RequiredItems[i].PreviewUrl)
+	for _, entries := range [][]WorkshopPreviewItem{item.ChildItems, item.RequiredItems} {
+		for i := range entries {
+			entries[i].PreviewUrl = a.processWorkshopImage(entries[i].PreviewUrl, proxyEnabled)
+			entries[i].ThumbnailURL = ""
+			entries[i].ThumbnailLimited = false
+		}
 	}
 	return item
 }
 
-func (a *App) processWorkshopImage(url string) string {
-	if a.GetWorkshopPreferredIP() && a.proxyServer != nil {
-		return a.proxyServer.GetProxyUrl(url)
+// GetWorkshopImageBaseURL returns a per-session local prefix for the WebView.
+func (a *App) GetWorkshopImageBaseURL() string {
+	return a.proxyServer.WorkshopImageBaseURL()
+}
+
+func (a *App) processWorkshopImage(source string, proxyEnabled bool) string {
+	if a.GetWorkshopImageBaseURL() == "" {
+		if proxyEnabled {
+			return ""
+		}
+		return source
 	}
-	return url
+	return a.proxyServer.GetProxyUrl(source)
 }

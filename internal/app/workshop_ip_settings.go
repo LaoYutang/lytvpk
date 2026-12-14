@@ -74,6 +74,10 @@ func (a *App) SetWorkshopIPSettings(settings WorkshopIPSettings) error {
 
 func (a *App) ReselectWorkshopIP() error {
 	a.mu.RLock()
+	if a.workshopProxyConfig.Enabled {
+		a.mu.RUnlock()
+		return errors.New("代理模式已暂停优选 IP")
+	}
 	settings := a.workshopIPSettingsLocked()
 	appCtx := a.ctx
 	a.mu.RUnlock()
@@ -150,7 +154,7 @@ func (a *App) startWorkshopIPSelection() {
 
 func (a *App) startWorkshopIPSelectionWithSelector(selector workshopIPSettingsSelector) {
 	settings := a.GetWorkshopIPSettings()
-	if !settings.Enabled {
+	if !settings.Enabled || a.GetWorkshopProxyConfig().Enabled {
 		return
 	}
 	if settings.FixedIP == "" {
@@ -184,7 +188,7 @@ func (a *App) queueWorkshopIPSelection(expected WorkshopIPSettings, selector wor
 		current := a.workshopIPSettingsLocked()
 		ctx := a.ctx
 		a.mu.RUnlock()
-		if pool.IsClosed() || current != expected || !current.Enabled || current.FixedIP != "" || (ctx != nil && ctx.Err() != nil) {
+		if pool.IsClosed() || current != expected || !current.Enabled || current.FixedIP != "" || a.GetWorkshopProxyConfig().Enabled || (ctx != nil && ctx.Err() != nil) {
 			return
 		}
 		if ctx != nil {
