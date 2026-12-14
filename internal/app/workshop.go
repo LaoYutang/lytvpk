@@ -72,6 +72,7 @@ type DownloadTask struct {
 	Description    string             `json:"description"`
 	CreatedAt      string             `json:"created_at"`
 	cancelFunc     context.CancelFunc `json:"-"`
+	attempt        uint64             // session-only, invalidates confirmations after a restart
 	queued         *list.Element
 	transfer       *downloadTransferState
 	rootDir        string
@@ -200,6 +201,22 @@ func pauseHasKnownUnverifiedBytes(task *DownloadTask) bool {
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
+// Called with taskManager.mu held, immediately before marking the task pausing.
+// A saved validator alone does not confirm the current single-stream response.
+func pauseConfirmationCode(task *DownloadTask) string {
+	if task.Status != "downloading" {
+		return ""
+	}
+	state := task.transfer
+	if state != nil && validStrongDownloadETag(state.validator) && (state.mode != "single" || state.responseConfirmed) {
+		return ""
+	}
+	if pauseHasKnownUnverifiedBytes(task) {
+		return downloadPauseConfirmationKnown
+	}
+	return downloadPauseConfirmationUnknown
+}
+
 func (a *App) pauseDownloadTask(taskID string, confirmed bool) error {
 	taskManager.mu.Lock()
 	task, exists := taskManager.tasks[taskID]
@@ -212,16 +229,7 @@ func (a *App) pauseDownloadTask(taskID string, confirmed bool) error {
 		taskManager.mu.Unlock()
 		return fmt.Errorf("task cannot be paused while %s", status)
 	}
-	if !confirmed && task.Status == "downloading" &&
-		(task.transfer == nil || !validStrongDownloadETag(task.transfer.validator) ||
-			(task.transfer.mode == "single" && !task.transfer.responseConfirmed)) {
-		// An active request can write to its temp file after a progress snapshot
-		// (or even after a file-size check), so unknown validators also need
-		// consent before cancellation can discard those bytes.
-		code := downloadPauseConfirmationUnknown
-		if pauseHasKnownUnverifiedBytes(task) {
-			code = downloadPauseConfirmationKnown
-		}
+	if code := pauseConfirmationCode(task); !confirmed && code != "" {
 		taskManager.mu.Unlock()
 		return fmt.Errorf("%s", code)
 	}
@@ -234,62 +242,43 @@ func (a *App) pauseDownloadTask(taskID string, confirmed bool) error {
 // Continuing and retrying both join the tail, even if the original task
 // predates everything in the current queue.
 func (a *App) ResumeDownloadTask(taskID string) error {
-	return a.requeueDownload(taskID, false)
+	return a.requeueDownload(taskID, resumePaused)
 }
 
 func (a *App) RetryDownloadTask(taskID string) error {
-	return a.requeueDownload(taskID, true)
+	return a.requeueDownload(taskID, retrySingle)
 }
 
-func (a *App) requeueDownload(taskID string, retry bool) error {
-	a.downloadExitMu.Lock()
-	task, err := a.prepareDownloadRestart(taskID, retry)
-	a.downloadExitMu.Unlock()
+func (a *App) requeueDownload(taskID string, mode downloadRestartMode) error {
+	result, err := a.restartDownloads([]string{taskID}, mode)
 	if err != nil {
 		return err
 	}
-	a.notifyDownloadTask("task_updated", task)
-	a.scheduleDownloads()
+	if len(result.Failures) > 0 {
+		return fmt.Errorf("%s", result.Failures[0].Error)
+	}
+	if result.Skipped > 0 {
+		return fmt.Errorf("下载任务已不存在或状态已变化")
+	}
 	return nil
 }
 
-// The exit gate and persistence lock exclude other admissions, cancellation
-// and history cleanup while we save a new attempt for a stopped task.
-func (a *App) prepareDownloadRestart(taskID string, retry bool) (*DownloadTask, error) {
+// Prepare a private copy. The live task is updated only after the entire
+// batch has been checkpointed successfully.
+func prepareDownloadRestart(next *DownloadTask, currentRoot string, retry bool) error {
 	action := "继续"
 	if retry {
 		action = "重试"
 	}
-	if a.downloadExitRequested {
-		return nil, fmt.Errorf("程序正在保存任务并退出，无法%s下载", action)
-	}
-	a.downloadPersistMu.Lock()
-	defer a.downloadPersistMu.Unlock()
-	currentRoot := a.GetRootDirectory()
-	taskManager.mu.RLock()
-	task := taskManager.tasks[taskID]
-	if task == nil {
-		taskManager.mu.RUnlock()
-		return nil, fmt.Errorf("download task not found")
-	}
-	next := *task
-	taskManager.mu.RUnlock()
-	if retry {
-		if next.Status != "failed" && next.Status != "cancelled" {
-			return nil, fmt.Errorf("task cannot be retried while %s", next.Status)
-		}
-	} else if next.Status != "paused" {
-		return nil, fmt.Errorf("task cannot be resumed while %s", next.Status)
-	}
 	if next.rootDir == "" || !sameDownloadTaskPath(currentRoot, next.rootDir) {
-		return nil, fmt.Errorf("请先切换到任务原来的下载目录再%s", action)
+		return fmt.Errorf("请先切换到任务原来的下载目录再%s", action)
 	}
 	if _, available := validPersistedDownloadRoot(next.rootDir); !available {
-		return nil, fmt.Errorf("任务原来的下载目录当前不可用，请恢复目录后再%s", action)
+		return fmt.Errorf("任务原来的下载目录当前不可用，请恢复目录后再%s", action)
 	}
 	if retry && next.transfer != nil {
 		if err := os.Remove(next.transfer.tempPath); err != nil && !os.IsNotExist(err) {
-			return nil, fmt.Errorf("清理旧暂存文件失败: %w", err)
+			return fmt.Errorf("清理旧暂存文件失败: %w", err)
 		}
 		next.transfer = nil
 	}
@@ -299,11 +288,10 @@ func (a *App) prepareDownloadRestart(taskID string, retry bool) (*DownloadTask, 
 	}
 	next.Status = "pending"
 	next.Error, next.Notice, next.Speed, next.FilePath = "", "", "", ""
-	if err := a.writeDownloadTaskStore(a.snapshotDownloadTasksWith(&next)); err != nil {
-		return nil, fmt.Errorf("保存下载任务记录失败: %w", err)
-	}
+	return nil
+}
 
-	taskManager.mu.Lock()
+func (m *TaskManager) enqueueRestartLocked(task, next *DownloadTask) {
 	task.transfer = next.transfer
 	if task.transfer != nil {
 		// A saved ETag cannot confirm a new response before it arrives.
@@ -311,9 +299,7 @@ func (a *App) prepareDownloadRestart(taskID string, retry bool) (*DownloadTask, 
 	}
 	task.DownloadedSize, task.Progress = next.DownloadedSize, next.Progress
 	task.Error, task.Notice, task.Speed, task.FilePath = "", "", "", ""
-	taskManager.enqueueLocked(task)
-	taskManager.mu.Unlock()
-	return task, nil
+	m.enqueueLocked(task)
 }
 
 func parseFileSize(sizeStr string) int64 {

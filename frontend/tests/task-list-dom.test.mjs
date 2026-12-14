@@ -27,7 +27,7 @@ const hooks = registerHooks({
   },
 });
 const {
-  refreshTaskList, updateTaskInList, updateTaskProgress, subscribeToDownloadTasks,
+  refreshTaskList, updateTaskInList, updateTaskProgress, subscribeToDownloadTasks, setupTaskGroups,
 } = await import(moduleUrl);
 hooks.deregister();
 
@@ -39,11 +39,21 @@ class Element {
     this.dataset = {};
     this.className = "";
     this.hidden = false;
-    this.classList = { contains: (name) => this.className.split(" ").includes(name) };
+    this.scrollTop = 0;
+    this.scrollLeft = 0;
+    this.classList = {
+      contains: (name) => this.className.split(" ").includes(name),
+      toggle: (name, enabled) => {
+        const classes = new Set(this.className.split(" ").filter(Boolean));
+        if (enabled) classes.add(name); else classes.delete(name);
+        this.className = [...classes].join(" ");
+      },
+    };
     this.listeners = new Map();
   }
   set innerHTML(_) { throw new Error("Task rendering must use DOM nodes"); }
   get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children.at(-1) || null; }
   get nextElementSibling() {
     const siblings = this.parentElement?.children || [];
     return siblings[siblings.indexOf(this) + 1] || null;
@@ -51,6 +61,8 @@ class Element {
   get offsetTop() { return Math.max(0, this.parentElement?.children.indexOf(this) || 0) * 80; }
   get isConnected() { return this === document.body || Boolean(this.parentElement?.isConnected); }
   append(...nodes) { nodes.forEach((node) => this.appendChild(node)); }
+  prepend(node) { this.insertBefore(node, this.firstElementChild); }
+  focus() { document.activeElement = this; }
   appendChild(node) { return this.insertBefore(node, null); }
   insertBefore(node, next) {
     node.remove();
@@ -68,6 +80,7 @@ class Element {
     this.append(...nodes);
   }
   setAttribute(name, value) { this[name] = value; }
+  getAttribute(name) { return this[name] ?? null; }
   addEventListener(name, callback) { this.listeners.set(name, callback); }
   querySelector(selector) {
     for (const child of this.children) {
@@ -80,9 +93,10 @@ class Element {
   getBoundingClientRect() {
     let ancestor = this;
     while (ancestor) {
-      if (ancestor.hidden || ancestor.style.display === "none") return { top: 0, bottom: 0, height: 0 };
+      if (ancestor.hidden || ancestor.style.display === "none") return { top: 0, left: 0, bottom: 0, width: 0, height: 0 };
       ancestor = ancestor.parentElement;
     }
+    if (this.rect) return this.rect;
     const height = this.id === "download-tasks-list" ? this.children.length * 80 : 70;
     return { top: this.offsetTop, bottom: this.offsetTop + height, height };
   }
@@ -96,14 +110,72 @@ class Element {
 let container;
 let requests;
 let animations;
+let panelReplays;
 let refreshes;
 let frames;
 let snapshot;
+const groupNames = ["all", "active", "completed", "failed", "cancelled"];
+
+function createGroupNav() {
+  const groups = new Element();
+  groups.id = "task-groups";
+  groups.inert = true;
+  groups.setAttribute("role", "group");
+  const nav = new Element();
+  nav.className = "task-group-items";
+  groups.appendChild(nav);
+  groups.rect = { left: 60, top: 132, width: 144, height: 206 };
+  nav.rect = groups.rect;
+  const indicator = new Element();
+  indicator.className = "settings-active-indicator";
+  nav.appendChild(indicator);
+  groupNames.forEach((name, index) => {
+    const button = new Element("button");
+    button.id = `task-group-${name}`;
+    const selected = name === "active";
+    button.className = selected ? "settings-nav-item active" : "settings-nav-item";
+    button.rect = { ...nav.rect, top: nav.rect.top + index * 42, height: 38 };
+    button.setAttribute("aria-pressed", String(selected));
+    button.tabIndex = selected ? 0 : -1;
+    const icon = new Element("span");
+    icon.className = "settings-nav-icon";
+    icon.appendChild(new Element("svg"));
+    const count = new Element("span");
+    count.id = `task-count-${name}`;
+    button.append(icon, count);
+    nav.appendChild(button);
+  });
+  return groups;
+}
+
 test.beforeEach(async () => {
   const body = new Element("body");
   container = new Element();
   container.id = "download-tasks-list";
-  body.appendChild(container);
+  body.appendChild(createGroupNav());
+  const content = new Element();
+  content.className = "settings-content downloads-content";
+  content.dataset.settingsDirection = "down";
+  const panel = new Element("section");
+  panel.id = "downloads-panel-tasks";
+  panel.className = "settings-panel downloads-panel active";
+  panel.style.animation = "";
+  panelReplays = [];
+  Object.defineProperty(panel, "offsetHeight", {
+    get() {
+      panelReplays.push([content.dataset.settingsDirection, panel.style.animation]);
+      return 500;
+    },
+  });
+  body.appendChild(content);
+  content.appendChild(panel);
+  for (const id of ["task-group-title", "task-batch-pause", "task-batch-resume", "task-batch-retry"]) {
+    const node = new Element(id === "task-group-title" ? "h3" : "button");
+    node.id = id;
+    if (id === "task-group-title") node.textContent = "进行中";
+    panel.appendChild(node);
+  }
+  panel.appendChild(container);
   const visit = (node, id) => node.id === id ? node : node.children.map((child) => visit(child, id)).find(Boolean);
   const installedBadges = (node) => [
     ...(node.dataset.installedWorkshopId ? [node] : []),
@@ -113,8 +185,10 @@ test.beforeEach(async () => {
     body,
     documentElement: { clientHeight: 900 },
     createElement: (tag) => new Element(tag),
+    createDocumentFragment: () => new Element("fragment"),
     createElementNS: (_, tag) => new Element(tag),
     getElementById: (id) => visit(body, id),
+    querySelector: (selector) => body.querySelector(selector),
     querySelectorAll: (selector) => selector === "[data-installed-workshop-id]" ? installedBadges(body) : [],
   };
   globalThis.window = { innerHeight: 900, matchMedia: () => ({ matches: false }) };
@@ -132,6 +206,8 @@ test.beforeEach(async () => {
     renameFile() {}, openSetTagsModal() {},
     CancelDownloadTask() {}, RetryDownloadTask() {}, ClearCompletedTasks() {},
   };
+  setupTaskGroups();
+  document.getElementById("task-groups").inert = false; // These tests exercise the open task panel.
   await refreshTaskList();
   setWorkshopInstallationState({}, "unknown");
   requests = 0;
@@ -142,9 +218,317 @@ test.after(() => {
 });
 
 const task = (id, extra = {}) => ({ id, title: `Mod ${id}`, filename: `${id}.vpk`, status: "pending", progress: 0, ...extra });
+const byId = (id) => document.getElementById(id);
+const click = (id) => byId(id).listeners.get("click")();
+const counts = () => groupNames.map((group) => byId(`task-count-${group}`).textContent);
+const visible = () => container.children.filter((row) => row.id && !row.hidden).map((row) => row.id);
+const visibleActions = () => ["pause", "resume", "retry"].filter((action) => !byId(`task-batch-${action}`).hidden);
 
-test("the empty queue shows one download icon above its label only while there are no tasks", async () => {
-  function assertEmptyQueue() {
+test("rapid clicks and keyboard navigation move one indicator without disturbing icons or focus on count changes", () => {
+  const nav = byId("task-groups");
+  nav.scrollTop = 3;
+  const indicator = nav.querySelector(".settings-active-indicator");
+  const buttons = groupNames.map((group) => byId(`task-group-${group}`));
+  const icons = buttons.map((button) => button.querySelector(".settings-nav-icon").firstElementChild);
+  const moves = [];
+  indicator.style = new Proxy(indicator.style, {
+    set(style, name, value) {
+      if (name === "transform") moves.push({ value, transition: style.transition });
+      return Reflect.set(style, name, value);
+    },
+  });
+  function assertSelection(index) {
+    assert.deepEqual(buttons.filter((button) => button.classList.contains("active")), [buttons[index]]);
+    assert.deepEqual(buttons.filter((button) => button["aria-pressed"] === "true"), [buttons[index]]);
+    assert.deepEqual(buttons.filter((button) => button.tabIndex === 0), [buttons[index]]);
+    assert.equal(indicator.style.transform, `translateY(${index * 42 + nav.scrollTop}px)`);
+    assert.equal(indicator.style.height, "38px");
+  }
+
+  for (const index of [2, 4, 0, 3, 4, 1]) {
+    click(buttons[index].id);
+    assertSelection(index);
+  }
+  assert.notEqual(moves.at(-1).transition, "none", "ordinary selection allows a sliding transition");
+  for (const [key, index] of [["End", 4], ["ArrowDown", 0], ["ArrowLeft", 4], ["ArrowUp", 3], ["Home", 0], ["ArrowRight", 1]]) {
+    let prevented = false;
+    nav.querySelector(".active").listeners.get("keydown")({ key, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(document.activeElement, buttons[index]);
+    assertSelection(index);
+  }
+  const before = moves.length;
+  updateTaskInList(task("live"));
+  flushFrames();
+  updateTaskInList({ id: "live", status: "completed" });
+  flushFrames();
+  assert.deepEqual(counts(), ["1", "0", "1", "0", "0"]);
+  assertSelection(1);
+  assert.equal(document.activeElement, buttons[1]);
+  assert.equal(moves.length, before, "count updates must not restart an in-flight slide");
+  assert.deepEqual(nav.querySelector(".task-group-items").children, [indicator, ...buttons]);
+  buttons.forEach((button, index) => assert.equal(button.querySelector(".settings-nav-icon").firstElementChild, icons[index]));
+  window.matchMedia = (query) => ({ matches: query.includes("prefers-reduced-motion") });
+  click(buttons[2].id);
+  assertSelection(2);
+  assert.equal(moves.at(-1).transition, "none", "reduced motion snaps to the new group");
+  window.matchMedia = () => ({ matches: false });
+  click(buttons[0].id);
+  assertSelection(0);
+  assert.notEqual(moves.at(-1).transition, "none", "a one-off snap must not disable later slides");
+  assert.equal(requests, 0);
+});
+
+test("group changes replay the task panel in menu order, including consecutive slides and empty groups", () => {
+  const panel = byId("downloads-panel-tasks");
+  click("task-group-active");
+  updateTaskInList(task("live", { status: "downloading" }));
+  flushFrames();
+  updateTaskProgress({ id: "live", progress: 25 });
+  updateTaskInList({ id: "live", status: "paused" });
+  flushFrames();
+  assert.deepEqual(panelReplays, [], "initial rendering, same-group clicks and task updates stay still");
+
+  byId("task-group-active").listeners.get("keydown")({ key: "ArrowDown", preventDefault() {} });
+  assert.ok(container.querySelector(".empty-tasks"));
+  assert.deepEqual(panelReplays, [["down", "none"]]);
+  assert.equal(panel.style.animation, "", "the stylesheet owns the actual animation");
+  click("task-group-completed");
+  click("task-group-failed");
+  click("task-group-active");
+  click("task-group-all");
+  assert.deepEqual(panelReplays, [["down", "none"], ["down", "none"], ["up", "none"], ["up", "none"]]);
+  assert.equal(panel.style.animation, "");
+  assert.equal(byId("download-tasks-list"), container);
+  assert.deepEqual(visible(), ["task-live"]);
+  assert.equal(animations.some((animation) => animation.target === container), false, "no second animation on the list");
+  window.matchMedia = (query) => ({ matches: query.includes("prefers-reduced-motion") });
+  click("task-group-failed");
+  assert.equal(panelReplays.length, 4, "reduced motion updates content without restarting the panel");
+  assert.equal(byId("task-group-title").textContent, "失败");
+  assert.ok(container.querySelector(".empty-tasks"));
+});
+
+test("group navigation filters existing nodes locally and live state transitions never switch categories", async () => {
+  snapshot = ["pending", "selecting_ip", "downloading", "paused", "pausing", "failing", "cancelling", "finalizing", "completed", "failed", "cancelled", "future_state"]
+    .map((status, index) => task(String(index), { status, preview_url: `https://example.com/${index}.jpg` }));
+  await refreshTaskList();
+  assert.deepEqual(counts(), ["12", "9", "1", "1", "1"]);
+  assert.deepEqual(visible(), [...snapshot.slice(0, 8).map(({ id }) => `task-${id}`), "task-11"]);
+  assert.equal(byId("task-group-title").textContent, "进行中");
+  assert.deepEqual(visibleActions(), ["pause", "resume"]);
+  assert.equal(byId("task-batch-pause").disabled, false);
+  assert.equal(byId("task-batch-resume").disabled, false);
+  const image = byId("task-8").querySelector(".task-preview").firstElementChild;
+  byId("task-group-active").listeners.get("keydown")({ key: "ArrowDown", preventDefault() {} });
+  assert.deepEqual(visible(), ["task-8"]);
+  assert.equal(document.activeElement, byId("task-group-completed"));
+  assert.equal(byId("task-group-completed")["aria-pressed"], "true");
+  assert.deepEqual(visibleActions(), []);
+  click("task-group-failed");
+  assert.deepEqual(visible(), ["task-9"]);
+  assert.deepEqual(visibleActions(), ["retry"]);
+  assert.equal(byId("task-batch-retry").disabled, false);
+  updateTaskInList({ id: "9", status: "pending" });
+  updateTaskInList({ id: "7", status: "completed" });
+  flushFrames();
+  assert.deepEqual(counts(), ["12", "9", "2", "0", "1"]);
+  assert.equal(byId("task-group-title").textContent, "失败");
+  assert.deepEqual(visible(), []);
+  assert.equal(byId("task-batch-retry").disabled, true);
+  click("task-group-cancelled");
+  assert.deepEqual(visible(), ["task-10"]);
+  assert.deepEqual(visibleActions(), []);
+  assert.equal(byId("task-group-title").textContent, "已取消");
+  assert.equal(byId("task-10").querySelector(".retry-task-btn").hidden, false);
+  click("task-group-completed");
+  assert.deepEqual(visible(), ["task-7", "task-8"]);
+  assert.equal(byId("task-8").querySelector(".task-preview").firstElementChild, image);
+  assert.equal(requests, 1, "no task snapshot was requested when changing categories");
+  assert.equal(refreshes, 1, "only the actual completion triggered a file scan");
+});
+
+test("all tasks keeps one row per id in creation order across duplicate events, transitions and category changes", async () => {
+  const states = ["failed", "finalizing", "completed", "cancelled", "pending", "paused", "future_state"];
+  const tasks = states.map((status, index) => task(`100-${index + 7}`, { status, preview_url: `https://example.com/${index}.jpg` }));
+  snapshot = [...tasks].reverse().concat(tasks[3]);
+  await refreshTaskList();
+  const rows = tasks.map(({ id }) => byId(`task-${id}`));
+  const previews = rows.map((row) => row.querySelector(".task-preview").firstElementChild);
+  click("task-group-all");
+  assert.equal(byId("task-group-title").textContent, "全部任务");
+  assert.deepEqual(visibleActions(), []);
+  assert.deepEqual(counts(), ["7", "4", "1", "1", "1"]);
+  assert.deepEqual(visible(), rows.map((row) => row.id));
+  assert.equal(rows[0].querySelector(".retry-task-btn").hidden, false);
+  assert.equal(rows[3].querySelector(".retry-task-btn").hidden, false);
+  assert.equal(rows[4].querySelector(".pause-task-btn").hidden, false);
+  assert.equal(rows[5].querySelector(".resume-task-btn").hidden, false);
+  updateTaskInList({ id: tasks[1].id, status: "completed" });
+  updateTaskInList({ id: tasks[1].id, status: "completed" });
+  updateTaskInList({ id: tasks[4].id, status: "cancelled" });
+  flushFrames();
+  assert.equal(byId("task-group-all")["aria-pressed"], "true");
+  assert.deepEqual(counts(), ["7", "2", "2", "1", "2"]);
+  assert.deepEqual(visible(), rows.map((row) => row.id));
+  click("task-group-cancelled");
+  assert.deepEqual(visible(), [rows[3].id, rows[4].id]);
+  click("task-group-all");
+  rows.forEach((row, index) => {
+    assert.equal(container.children[index], row);
+    assert.equal(row.querySelector(".task-preview").firstElementChild, previews[index]);
+  });
+  assert.equal(requests, 1);
+  assert.equal(refreshes, 1);
+});
+
+test("batch pause keeps one id snapshot across risk changes and unlocks on dismissal", async () => {
+  snapshot = ["downloading", "pending", "selecting_ip", "paused", "pausing", "finalizing", "cancelled", "failed"]
+    .map((status, index) => task(String(index), { status }));
+  await refreshTaskList();
+  const calls = [];
+  const dialogs = [];
+  const notifications = [];
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  globalThis.__taskListTest.showConfirmModal = (...args) => dialogs.push(args);
+  globalThis.__taskListTest.showNotification = (...args) => notifications.push(args);
+  window.go = { app: { App: { PauseDownloadTasks: async (ids, token) => {
+    calls.push({ ids: [...ids], token });
+    if (!token) return { confirmation: "first", known: 1, unknown: 1 };
+    if (token === "first") return { confirmation: "stronger", known: 2, unknown: 0 };
+    snapshot[0].status = "pausing";
+    snapshot[1].status = "paused";
+    return { applied: 2, skipped: 1, failures: [] };
+  } } } };
+  const cancelled = click("task-batch-pause");
+  await settle();
+  assert.match(dialogs[0][1], /1 个任务将清空.*1 个任务可能清空/);
+  assert.equal(byId("task-batch-resume").disabled, true);
+  const pause = byId("task-0").querySelector(".pause-task-btn");
+  assert.equal(pause.disabled, true);
+  await pause.listeners.get("click")({ stopPropagation() {} });
+  await click("task-batch-pause");
+  dialogs.shift()[5]();
+  await cancelled;
+  assert.equal(calls.length, 1);
+  assert.equal(notifications.length, 0);
+  assert.equal(requests, 1, "cancelling does not issue another operation or snapshot");
+  assert.equal(pause.disabled, false);
+  const accepted = click("task-batch-pause");
+  await settle();
+  const late = task("mcp-late");
+  snapshot.push(late);
+  updateTaskInList(late);
+  flushFrames();
+  for (const expected of [/1 个任务可能清空/, /2 个任务将清空/]) {
+    assert.equal(dialogs.length, 1);
+    const dialog = dialogs.shift();
+    assert.match(dialog[1], expected);
+    dialog[2]();
+    dialog[5]();
+    await settle();
+  }
+  await accepted;
+  assert.deepEqual(calls, ["", "", "first", "stronger"].map((token) => ({ ids: ["0", "1", "2"], token })));
+  assert.deepEqual(notifications, [["已请求暂停 2 项，跳过 1 项", "warning"]]);
+  assert.equal(byId("task-mcp-late").querySelector(".pause-task-btn").disabled, false);
+  assert.equal(byId("task-0").querySelector(".pause-task-btn").disabled, true);
+  assert.deepEqual(panelReplays, [], "batch actions and snapshot refreshes do not replay group transitions");
+  assert.equal(animations.some((animation) => animation.target === container), false);
+});
+
+test("resume includes restored pauses, retry omits cancellations and each failed item retains its reason", async () => {
+  snapshot = [
+    task("4", { status: "paused" }), task("2", { status: "paused", notice: "重启后已恢复记录" }),
+    task("1", { status: "failed", error: "原失败原因" }), task("3", { status: "cancelled" }),
+    task("5", { status: "failed" }),
+  ];
+  await refreshTaskList();
+  const resumed = [], retried = [], paused = [];
+  const error = "<b>写入失败</b>";
+  window.go = { app: { App: {
+    PauseDownloadTasks: async (ids) => { paused.push(ids); return { applied: 0, skipped: ids.length }; },
+    ResumeDownloadTasks: async (ids) => {
+      resumed.push(ids);
+      snapshot[0].status = "pending";
+      return { applied: 1, skipped: 0, failures: [{ id: "2", error }] };
+    },
+    RetryFailedDownloadTasks: async (ids) => {
+      retried.push(ids);
+      if (retried.length === 1) {
+        snapshot[4].status = "pending";
+        return { applied: 1, skipped: 0, failures: [{ id: "1", error }] };
+      }
+      snapshot[2].status = "pending";
+      snapshot[2].error = "";
+      return { applied: 1, skipped: 0, failures: [] };
+    },
+  } } };
+  assert.equal(byId("task-batch-pause").disabled, true);
+  await click("task-batch-retry");
+  assert.equal(retried.length, 0);
+  await click("task-batch-resume");
+  assert.deepEqual(resumed, [["2", "4"]]);
+  assert.equal(byId("task-2").querySelector(".task-error").textContent, error);
+  for (const group of ["all", "completed", "cancelled"]) {
+    click(`task-group-${group}`);
+    assert.deepEqual(visibleActions(), []);
+    // Invoking even a stale listener must respect the current group.
+    for (const action of ["pause", "resume", "retry"]) await click(`task-batch-${action}`);
+  }
+  assert.deepEqual(paused, []);
+  assert.deepEqual(resumed, [["2", "4"]]);
+  assert.deepEqual(retried, []);
+  click("task-group-failed");
+  await click("task-batch-retry");
+  assert.deepEqual(retried, [["1", "5"]]);
+  assert.deepEqual(visible(), ["task-1"]);
+  assert.deepEqual(counts(), ["5", "3", "0", "1", "1"]);
+  const detail = byId("task-1").querySelector(".task-error");
+  assert.equal(detail.textContent, `原失败原因 · ${error}`);
+  await click("task-batch-retry");
+  assert.deepEqual(retried, [["1", "5"], ["1"]]);
+  assert.equal(detail.hidden, true);
+  assert.deepEqual(visible(), []);
+  assert.deepEqual(counts(), ["5", "4", "0", "0", "1"]);
+  assert.equal(byId("task-batch-retry").disabled, true);
+  click("task-group-cancelled");
+  assert.deepEqual(visible(), ["task-3"]);
+  let singleRetry;
+  globalThis.__taskListTest.RetryDownloadTask = (id) => {
+    singleRetry = id;
+    updateTaskInList({ id, status: "pending" });
+  };
+  await byId("task-3").querySelector(".retry-task-btn").listeners.get("click")({ stopPropagation() {} });
+  flushFrames();
+  assert.equal(singleRetry, "3");
+  assert.deepEqual(retried, [["1", "5"], ["1"]]);
+  assert.deepEqual(counts(), ["5", "5", "0", "0", "0"]);
+  assert.deepEqual(visible(), []);
+  assert.equal(byId("task-group-title").textContent, "已取消");
+});
+
+test("batch transport errors refresh actual state, unlock controls and never claim success", async () => {
+  snapshot = [task("1"), task("2")];
+  await refreshTaskList();
+  const errors = [], successes = [];
+  globalThis.__taskListTest.showError = (fragment) => errors.push(fragment.textContent);
+  globalThis.__taskListTest.showNotification = (message) => successes.push(message);
+  window.go = { app: { App: { PauseDownloadTasks: async () => {
+    snapshot[1].status = "paused";
+    throw new Error("<disk full>");
+  } } } };
+  await click("task-batch-pause");
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /<disk full>/);
+  assert.deepEqual(successes, []);
+  assert.equal(byId("task-batch-pause").disabled, false);
+  assert.equal(byId("task-batch-resume").disabled, false);
+  assert.equal(byId("task-2").querySelector(".resume-task-btn").disabled, false);
+});
+
+test("all five empty categories keep the shared download icon and their own label, even without any records", async () => {
+  function assertEmptyQueue(message) {
     assert.equal(container.children.length, 1);
     const empty = container.firstElementChild;
     assert.ok(empty.classList.contains("empty-tasks"));
@@ -153,10 +537,19 @@ test("the empty queue shows one download icon above its label only while there a
     assert.equal(svg.tagName, "svg");
     assert.equal(svg["aria-hidden"], "true");
     assert.equal(svg.firstElementChild.tagName, "path");
-    assert.equal(label.textContent, "暂无下载任务");
+    assert.equal(label.textContent, message);
+    return svg;
   }
 
-  assertEmptyQueue();
+  const initialIcon = assertEmptyQueue("暂无进行中的任务");
+  const messages = ["暂无下载任务", "暂无进行中的任务", "暂无已完成的任务", "暂无失败的任务", "暂无已取消的任务"];
+  for (const [index, group] of groupNames.entries()) {
+    click(`task-group-${group}`);
+    assert.equal(assertEmptyQueue(messages[index]), initialIcon);
+    assert.deepEqual(counts(), ["0", "0", "0", "0", "0"]);
+  }
+  assert.equal(requests, 0);
+  click("task-group-active");
   updateTaskInList(task("queued"));
   flushFrames();
   assert.equal(container.querySelector(".empty-tasks"), null);
@@ -164,11 +557,17 @@ test("the empty queue shows one download icon above its label only while there a
 
   snapshot = [task("queued", { status: "completed" })];
   await refreshTaskList();
+  assert.equal(container.querySelector(".empty-tasks").lastElementChild.textContent, "暂无进行中的任务");
+  assert.equal(document.getElementById("task-queued").hidden, true);
+  click("task-group-completed");
   assert.equal(container.querySelector(".empty-tasks"), null);
+  assert.equal(document.getElementById("task-queued").hidden, false);
   snapshot = [];
   await refreshTaskList();
+  assertEmptyQueue("暂无已完成的任务");
+  click("task-group-active");
   await refreshTaskList();
-  assertEmptyQueue();
+  assertEmptyQueue("暂无进行中的任务");
 });
 
 test("task totals include every status and only decrease when records are cleared", async () => {
@@ -388,7 +787,7 @@ test("new tasks append in a batch without requesting snapshots or shifting older
   assert.equal(animations.length, 0);
 });
 
-test("a late event for an earlier task still animates the displaced row", () => {
+test("a late event animates the displaced row until a group switch takes over", () => {
   updateTaskInList(task("203"));
   flushFrames();
   const row = document.getElementById("task-203");
@@ -397,6 +796,21 @@ test("a late event for an earlier task still animates the displaced row", () => 
   flushFrames();
   assert.equal(animations[0].target, row);
   assert.equal(animations[0].keyframes[0].transform, "translateY(-160px)");
+  click("task-group-all");
+  assert.equal(animations[0].cancelled, true);
+  assert.equal(byId("task-203"), row);
+  assert.deepEqual(panelReplays, [["up", "none"]]);
+
+  const panel = byId("downloads-panel-tasks");
+  panel.getAnimations = () => [{ playState: "running" }];
+  updateTaskInList(task("200"));
+  flushFrames();
+  assert.equal(container.firstElementChild.id, "task-200");
+  assert.equal(animations.length, 1, "live data updates without adding a second slide");
+  panel.getAnimations = () => [];
+  updateTaskInList(task("199"));
+  flushFrames();
+  assert.ok(animations.length > 1, "normal row movement resumes after the panel settles");
 });
 
 test("restored tasks, queued additions and progress events retain creation order in rows and subscriptions", async (t) => {

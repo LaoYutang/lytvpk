@@ -237,12 +237,19 @@
   overflow-y: auto;
 }
 
+/* Keep cards the same width across short and scrolling groups. Empty states use the full center. */
+.downloads-panel .download-tasks-list:not(:has(.empty-tasks)) {
+  scrollbar-gutter: stable;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .downloads-panels .downloads-panel.active {
     animation: none;
   }
 
-  .downloads-tabs .settings-active-indicator {
+  .downloads-sidebar .settings-active-indicator,
+  .downloads-sidebar .settings-nav-item,
+  .downloads-sidebar .settings-nav-icon {
     transition: none;
   }
 }

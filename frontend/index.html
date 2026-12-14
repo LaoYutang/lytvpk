@@ -984,17 +984,49 @@
         <div class="modal-content workshop-modal-content">
           <div class="modal-body downloads-body">
             <div class="settings-layout embedded-settings downloads-layout">
-              <div class="settings-sidebar downloads-tabs" role="tablist" aria-label="下载与解析">
-                <div class="settings-active-indicator" aria-hidden="true"></div>
-                <button id="downloads-tab-parse" class="settings-nav-item active" type="button" role="tab" aria-selected="true" aria-controls="downloads-panel-parse" data-downloads-tab="parse">
-                  <span class="settings-nav-icon" aria-hidden="true"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7-.1l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></span>
-                  <span>解析链接</span>
-                </button>
-                <button id="downloads-tab-tasks" class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="downloads-panel-tasks" tabindex="-1" data-downloads-tab="tasks">
-                  <span class="settings-nav-icon" aria-hidden="true"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></span>
-                  <span>下载任务</span>
-                  <span id="downloads-task-count" class="downloads-task-count" data-empty="true" title="下载任务总数" aria-live="polite" aria-atomic="true">0</span>
-                </button>
+              <div class="settings-sidebar downloads-sidebar">
+                <div class="downloads-tabs" role="tablist" aria-label="下载与解析">
+                  <div class="settings-active-indicator" aria-hidden="true"></div>
+                  <button id="downloads-tab-parse" class="settings-nav-item active" type="button" role="tab" aria-selected="true" aria-controls="downloads-panel-parse" data-downloads-tab="parse">
+                    <span class="settings-nav-icon" aria-hidden="true"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7-.1l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></span>
+                    <span>解析链接</span>
+                  </button>
+                  <button id="downloads-tab-tasks" class="settings-nav-item" type="button" role="tab" aria-selected="false" aria-controls="downloads-panel-tasks" tabindex="-1" data-downloads-tab="tasks">
+                    <span class="settings-nav-icon" aria-hidden="true"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></span>
+                    <span>下载任务</span>
+                    <span id="downloads-task-count" class="downloads-task-count" data-empty="true" title="下载任务总数" aria-live="polite" aria-atomic="true">0</span>
+                  </button>
+                </div>
+                <div id="task-groups" role="group" aria-label="下载任务分类" inert>
+                  <div class="task-group-items">
+                    <div class="settings-active-indicator" aria-hidden="true"></div>
+                    <button id="task-group-all" class="settings-nav-item" type="button" aria-pressed="false" aria-controls="download-tasks-list" tabindex="-1">
+                      <span class="settings-nav-icon" aria-hidden="true"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5h13M8 12h13M8 19h13M3 5h.01M3 12h.01M3 19h.01"/></svg></span>
+                      <span class="task-group-label">全部任务</span>
+                      <span class="task-group-count" id="task-count-all">0</span>
+                    </button>
+                    <button id="task-group-active" class="settings-nav-item active" type="button" aria-pressed="true" aria-controls="download-tasks-list">
+                      <span class="settings-nav-icon" aria-hidden="true"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+                      <span class="task-group-label">进行中</span>
+                      <span class="task-group-count" id="task-count-active">0</span>
+                    </button>
+                    <button id="task-group-completed" class="settings-nav-item" type="button" aria-pressed="false" aria-controls="download-tasks-list" tabindex="-1">
+                      <span class="settings-nav-icon" aria-hidden="true"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.7 2.7L16 9.4"/></svg></span>
+                      <span class="task-group-label">已完成</span>
+                      <span class="task-group-count" id="task-count-completed">0</span>
+                    </button>
+                    <button id="task-group-failed" class="settings-nav-item" type="button" aria-pressed="false" aria-controls="download-tasks-list" tabindex="-1">
+                      <span class="settings-nav-icon" aria-hidden="true"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 4.5 2.5 18A2 2 0 0 0 4.2 21h15.6a2 2 0 0 0 1.7-3L13.7 4.5a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 3h.01"/></svg></span>
+                      <span class="task-group-label">失败</span>
+                      <span class="task-group-count" id="task-count-failed">0</span>
+                    </button>
+                    <button id="task-group-cancelled" class="settings-nav-item" type="button" aria-pressed="false" aria-controls="download-tasks-list" tabindex="-1">
+                      <span class="settings-nav-icon" aria-hidden="true"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg></span>
+                      <span class="task-group-label">已取消</span>
+                      <span class="task-group-count" id="task-count-cancelled">0</span>
+                    </button>
+                  </div>
+                </div>
               </div>
               <div class="settings-content downloads-content">
                 <div class="settings-panels-track downloads-panels">
@@ -1131,7 +1163,12 @@
                   <section id="downloads-panel-tasks" class="settings-panel downloads-panel" role="tabpanel" aria-labelledby="downloads-tab-tasks" tabindex="0" hidden>
                     <div class="task-list-container">
                       <div class="task-list-header">
-                        <h3>下载任务队列</h3>
+                        <h3 id="task-group-title">进行中</h3>
+                        <div class="task-batch-actions">
+                          <button id="task-batch-pause" type="button" class="btn btn-sm btn-outline" disabled>全部暂停</button>
+                          <button id="task-batch-resume" type="button" class="btn btn-sm btn-outline" disabled>全部继续</button>
+                          <button id="task-batch-retry" type="button" class="btn btn-sm btn-outline" title="重试全部失败的任务" disabled hidden>全部重试</button>
+                        </div>
                         <button
                           id="clear-completed-tasks-btn"
                           class="btn btn-sm btn-outline"
@@ -1139,7 +1176,7 @@
                           清理已完成
                         </button>
                       </div>
-                      <div id="download-tasks-list" class="download-tasks-list">
+                      <div id="download-tasks-list" class="download-tasks-list" role="region" aria-labelledby="task-group-title">
                         <!-- 任务列表项将动态插入这里 -->
                       </div>
                     </div>

@@ -12,6 +12,10 @@ import {
   ClearCompletedTasks,
 } from "../../../../wailsjs/go/app/App";
 import { createTaskListStore } from "./task-list-state.js";
+import {
+  animateTaskGroupChange, batchPauseMessage, batchResultMessage, bindTaskGroups,
+  taskBatchAction, taskGroup, taskGroupEmptyMessage, updateTaskGroups,
+} from "./task-groups.js";
 
 // These APIs are supplied by the latest backend; keep generated bindings intact.
 const pauseDownloadTask = (taskID) => window.go.app.App.PauseDownloadTask(taskID);
@@ -19,6 +23,8 @@ const confirmPauseDownloadTask = (taskID) => window.go.app.App.ConfirmPauseDownl
 const resumeDownloadTask = (taskID) => window.go.app.App.ResumeDownloadTask(taskID);
 const pauseConfirmationRequired = "DOWNLOAD_PAUSE_CONFIRMATION_REQUIRED";
 const pendingTaskActions = new Set();
+let selectedGroup = "active";
+let batchPending = false;
 const stoppedProgressStatuses = new Set(["pending", "pausing", "paused", "cancelling", "failing", "cancelled", "finalizing", "completed", "failed"]);
 const taskStore = createTaskListStore();
 const rowRecords = new WeakMap();
@@ -26,6 +32,20 @@ const movementAnimations = new WeakMap();
 const taskListeners = new Set();
 let publishedTaskIds = "";
 let renderFrame = null;
+
+export function setupTaskGroups() {
+  selectedGroup = "active";
+  bindTaskGroups((group) => {
+    if (selectedGroup === group) return;
+    const previous = selectedGroup;
+    selectedGroup = group;
+    const container = document.getElementById("download-tasks-list");
+    for (const row of container.children) movementAnimations.get(row)?.cancel();
+    renderFilteredTasks(container, taskStore.values());
+    container.scrollTop = 0;
+    animateTaskGroupChange(previous, group);
+  }, runBatchAction, createTaskIcon);
+}
 
 function getTaskIds() {
   return taskStore.values().map((task) => task.id);
@@ -79,27 +99,39 @@ function renderTaskList() {
   const tasks = taskStore.values();
   const activeIds = new Set(tasks.map((task) => `task-${task.id}`));
   for (const child of Array.from(container.children)) {
-    if (!activeIds.has(child.id)) child.remove();
+    if (!activeIds.has(child.id) && !child.classList.contains("empty-tasks")) child.remove();
   }
   let previous = null;
   for (const task of tasks) {
     let row = document.getElementById(`task-${task.id}`);
     if (!row || row.parentElement !== container) row = createTaskElement(task);
-    else patchTaskElement(row, task);
+    else if (rowRecords.get(row)?.task !== task) patchTaskElement(row, task);
     const next = previous ? previous.nextElementSibling : container.firstElementChild;
     if (next !== row) container.insertBefore(row, next);
     previous = row;
   }
-  if (tasks.length === 0) {
-    const empty = createNode("div", "empty-tasks");
+  renderFilteredTasks(container, tasks);
+  animateMovedTasks(oldPositions);
+}
+
+function renderFilteredTasks(container, tasks) {
+  const count = updateTaskGroups(tasks, selectedGroup, batchPending || pendingTaskActions.size > 0);
+  for (const row of container.children) {
+    if (rowRecords.has(row)) row.hidden = selectedGroup !== "all" && taskGroup(row.dataset.status) !== selectedGroup;
+  }
+  let empty = container.querySelector(".empty-tasks");
+  if (count > 0) {
+    empty?.remove();
+    return;
+  }
+  if (!empty) {
+    empty = createNode("div", "empty-tasks");
     const icon = createNode("div", "empty-tasks-icon");
     icon.appendChild(createTaskIcon("download"));
-    const label = createNode("p");
-    label.textContent = "暂无下载任务";
-    empty.append(icon, label);
+    empty.append(icon, createNode("p"));
     container.appendChild(empty);
   }
-  animateMovedTasks(oldPositions);
+  empty.lastElementChild.textContent = taskGroupEmptyMessage(selectedGroup);
 }
 
 function prefersReducedMotion() {
@@ -109,6 +141,8 @@ function prefersReducedMotion() {
 function captureVisibleTaskPositions(container) {
   const positions = new Map();
   if (prefersReducedMotion() || !container.getBoundingClientRect().height) return positions;
+  // Late arrivals should not move individual cards while the whole panel is sliding.
+  if (document.getElementById("downloads-panel-tasks")?.getAnimations?.().length) return positions;
   const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
   for (const row of container.children) {
     if (!row.classList.contains("task-item")) continue;
@@ -123,7 +157,7 @@ function captureVisibleTaskPositions(container) {
 
 function animateMovedTasks(positions) {
   for (const [row, before] of positions) {
-    if (!row.isConnected) continue;
+    if (!row.isConnected || row.hidden) continue;
     const distance = before - row.offsetTop;
     if (!distance || typeof row.animate !== "function") continue;
     movementAnimations.get(row)?.cancel();
@@ -175,7 +209,7 @@ function createActionButton(kind, title, classes) {
 }
 
 export function createTaskElement(task) {
-  const row = createNode("div", "task-item", "padding: 10px; display: flex; gap: 10px; align-items: center;");
+  const row = createNode("div", "task-item", "padding: 10px; gap: 10px; align-items: center;");
   row.id = `task-${task.id}`;
   const preview = createNode("div", "task-preview", "width: 50px; height: 50px; flex-shrink: 0; border-radius: 4px; overflow: hidden;");
   const content = createNode("div", "task-content", "flex: 1; min-width: 0;");
@@ -211,27 +245,36 @@ export function createTaskElement(task) {
   for (const [button, action] of [[pause, "pause"], [resume, "resume"]]) {
     button.addEventListener("click", async (event) => {
       event.stopPropagation();
-      await runTransferAction(row, record, action);
+      await runTransferAction(record, action);
     });
   }
   cancel.addEventListener("click", (event) => {
     event.stopPropagation();
+    if (isTaskBusy(record)) return;
     showConfirmModal("取消下载", "确定要取消这个下载任务吗？", async () => {
+      if (isTaskBusy(record)) return;
+      setTaskPending(record, true);
       try {
         await CancelDownloadTask(record.task.id);
         showNotification("已请求取消下载", "info");
       } catch (err) {
         showError("取消失败: " + err);
+      } finally {
+        setTaskPending(record, false);
       }
     });
   });
   retry.addEventListener("click", async (event) => {
     event.stopPropagation();
+    if (isTaskBusy(record)) return;
+    setTaskPending(record, true);
     try {
       await RetryDownloadTask(record.task.id);
       showNotification("任务已重试", "success");
     } catch (err) {
       showError("重试失败: " + err);
+    } finally {
+      setTaskPending(record, false);
     }
   });
   patchTaskElement(row, task);
@@ -241,6 +284,7 @@ export function createTaskElement(task) {
 function patchTaskElement(row, task) {
   const record = rowRecords.get(row);
   if (!record) return;
+  if (record.task.status !== task.status) record.actionError = "";
   record.task = task;
   const workshopId = normalizeWorkshopID(task.workshop_id);
   if ((record.installedBadge?.dataset.installedWorkshopId || "") !== workshopId) {
@@ -262,16 +306,11 @@ function patchTaskElement(row, task) {
   record.resume.hidden = task.status !== "paused";
   record.cancel.hidden = !["downloading", "pending", "selecting_ip", "pausing", "paused"].includes(task.status);
   record.retry.hidden = !["failed", "cancelled"].includes(task.status);
-  for (const button of [record.pause, record.resume, record.cancel, record.retry]) {
-    button.style.display = button.hidden ? "none" : "";
-    button.disabled = pendingTaskActions.has(task.id) || (button === record.pause && task.status === "pausing");
-  }
+  patchTaskActions(record);
   record.pause.title = task.status === "pausing" ? "正在暂停" : "暂停下载";
   record.pause.setAttribute("aria-label", record.pause.title);
   record.notice.textContent = task.notice || "";
   record.notice.hidden = !task.notice;
-  record.error.textContent = task.error || "";
-  record.error.hidden = !task.error;
   const previewUrl = safePreviewUrl(task.preview_url);
   if (record.previewUrl !== previewUrl) {
     record.previewUrl = previewUrl;
@@ -301,11 +340,34 @@ function patchTaskElement(row, task) {
   patchTaskProgress(record, task);
 }
 
-async function runTransferAction(row, record, action) {
+function isTaskBusy(record) {
+  return batchPending || pendingTaskActions.has(record.task.id);
+}
+
+function patchTaskActions(record) {
+  for (const button of [record.pause, record.resume, record.cancel, record.retry]) {
+    button.style.display = button.hidden ? "none" : "";
+    button.disabled = isTaskBusy(record) || (button === record.pause && record.task.status === "pausing");
+  }
+  record.error.textContent = [record.task.error, record.actionError].filter(Boolean).join(" · ");
+  record.error.hidden = !record.error.textContent;
+}
+
+function setTaskPending(record, pending) {
+  if (pending) {
+    pendingTaskActions.add(record.task.id);
+    record.actionError = "";
+  } else {
+    pendingTaskActions.delete(record.task.id);
+  }
+  patchTaskActions(record);
+  updateTaskGroups(taskStore.values(), selectedGroup, batchPending || pendingTaskActions.size > 0);
+}
+
+async function runTransferAction(record, action) {
   const id = record.task.id;
-  if (pendingTaskActions.has(id)) return;
-  pendingTaskActions.add(id);
-  patchTaskElement(row, record.task);
+  if (isTaskBusy(record)) return;
+  setTaskPending(record, true);
   const paused = action === "pause";
   let confirmationOpen = false;
   try {
@@ -325,8 +387,7 @@ async function runTransferAction(row, record, action) {
             showError(`暂停下载失败: ${confirmErr}`);
           }
         }, false, "", () => {
-          pendingTaskActions.delete(id);
-          patchTaskElement(row, record.task);
+          setTaskPending(record, false);
           void refreshTaskList();
         });
         confirmationOpen = true;
@@ -338,10 +399,71 @@ async function runTransferAction(row, record, action) {
     showError(`${paused ? "暂停" : "继续"}下载失败: ${err}`);
   } finally {
     if (!confirmationOpen) {
-      pendingTaskActions.delete(id);
-      patchTaskElement(row, record.task);
+      setTaskPending(record, false);
       await refreshTaskList();
     }
+  }
+}
+
+function confirmBatchPause(risk) {
+  return new Promise((resolve) => {
+    let accepted = false;
+    showConfirmModal("确认全部暂停", batchPauseMessage(risk), () => {
+      accepted = true;
+    }, false, "", () => resolve(accepted));
+    document.getElementById("confirm-cancel-btn")?.focus();
+  });
+}
+
+async function requestBatch(action, ids) {
+  const api = window.go.app.App;
+  if (action === "resume") return api.ResumeDownloadTasks(ids);
+  if (action === "retry") return api.RetryFailedDownloadTasks(ids);
+  let result = await api.PauseDownloadTasks(ids, "");
+  // A stronger risk can require fresh consent. Never include later arrivals.
+  while (result.confirmation) {
+    if (!await confirmBatchPause(result)) return null;
+    result = await api.PauseDownloadTasks(ids, result.confirmation);
+  }
+  return result;
+}
+
+function setBatchPending(pending, ids) {
+  batchPending = pending;
+  const container = document.getElementById("download-tasks-list");
+  for (const row of container.children) {
+    const record = rowRecords.get(row);
+    if (!record) continue;
+    if (ids?.has(record.task.id)) record.actionError = "";
+    patchTaskActions(record);
+  }
+  updateTaskGroups(taskStore.values(), selectedGroup, pending);
+}
+
+async function runBatchAction(action) {
+  if (batchPending || pendingTaskActions.size) return;
+  const ids = taskStore.values()
+    .filter((task) => taskGroup(task.status) === selectedGroup && taskBatchAction(task.status) === action)
+    .map((task) => task.id);
+  if (!ids.length) return;
+  setBatchPending(true, new Set(ids));
+  try {
+    const result = await requestBatch(action, ids);
+    if (!result) return;
+    for (const failure of result.failures || []) {
+      const record = rowRecords.get(document.getElementById(`task-${failure.id}`));
+      if (record) record.actionError = failure.error;
+    }
+    const partial = result.skipped || result.failures?.length;
+    showNotification(batchResultMessage(action, result), partial ? "warning" : "success");
+    await refreshTaskList();
+  } catch (err) {
+    const detail = document.createDocumentFragment();
+    detail.textContent = `批量操作失败，部分任务可能已更新。请核对任务状态。 ${err}`;
+    showError(detail);
+    await refreshTaskList();
+  } finally {
+    setBatchPending(false);
   }
 }
 
@@ -502,7 +624,7 @@ export function updateTaskInList(task) {
   if (!previous) publishTaskIds();
   const row = document.getElementById(`task-${merged.id}`);
   if (row) patchTaskElement(row, merged);
-  else queueTaskRender();
+  if (!row || previous?.status !== merged.status) queueTaskRender();
   if (merged.status === "completed" && previous?.status !== "completed") refreshFilesKeepFilter();
 }
 
@@ -514,7 +636,10 @@ export function updateTaskProgress(task) {
   if (!previous) publishTaskIds();
   const row = document.getElementById(`task-${merged.id}`);
   const record = row && rowRecords.get(row);
-  if (record) {
+  if (record && previous?.status !== merged.status) {
+    patchTaskElement(row, merged);
+    queueTaskRender();
+  } else if (record) {
     record.task = merged;
     patchTaskProgress(record, merged);
   } else queueTaskRender();
