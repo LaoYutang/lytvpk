@@ -411,6 +411,147 @@
   }
 }
 
+/* 下载任务分类沿用侧栏空间，父级标签和子级筛选各自响应键盘。 */
+.downloads-tabs {
+  position: relative;
+  display: flex;
+  flex-direction: inherit;
+  flex-shrink: 0;
+  gap: inherit;
+}
+
+.downloads-sidebar .settings-active-indicator {
+  left: 0;
+  right: 0;
+}
+
+#task-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  flex-shrink: 0;
+  margin-left: 22px;
+  transition:
+    grid-template-rows 180ms var(--ease-out),
+    opacity 180ms var(--ease-out),
+    margin-top 180ms var(--ease-out);
+}
+
+#task-groups[inert] {
+  grid-template-rows: 0fr;
+  margin-top: 0;
+  opacity: 0;
+}
+
+/* 只裁切展开区域，按钮和高亮在过渡期间仍按完整行高定位。 */
+.task-group-items {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: 3px;
+}
+
+#task-groups .settings-nav-item {
+  flex-shrink: 0;
+  gap: 6px;
+  height: 36px;
+  padding-left: 9px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+#task-groups .settings-nav-icon .icon-svg {
+  width: 0.96rem;
+  height: 0.96rem;
+}
+
+.task-group-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#task-groups button:focus-visible {
+  outline: 2px solid var(--primary-light);
+  outline-offset: 1px;
+}
+
+.task-group-count {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .downloads-sidebar.settings-sidebar {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  #task-groups {
+    margin: 8px 0 0;
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  .task-group-items {
+    flex-flow: row wrap;
+    align-content: flex-start;
+  }
+
+  #task-groups .settings-nav-item {
+    /* Keep three categories on the first line and share the second line evenly. */
+    flex: 1 1 calc(33.333% - 4px);
+    min-width: 0;
+    padding: 0 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #task-groups {
+    transition: none;
+  }
+}
+
+.downloads-panel .task-list-container .task-list-header {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+#task-group-title {
+  margin-right: auto;
+  white-space: nowrap;
+}
+
+.task-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding-right: var(--spacing-3);
+  border-right: 1px solid var(--border-light);
+}
+
+.task-batch-actions:not(:has(button:not([hidden]))),
+.task-batch-actions button[hidden] {
+  display: none;
+}
+
+.task-batch-actions svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+@media (max-width: 960px) {
+  .downloads-panel .task-list-header .btn {
+    padding-inline: var(--spacing-2);
+    gap: var(--spacing-1);
+  }
+}
+
 /* 任务列表样式优化 */
 .task-list-container {
   background: var(--bg-surface);
@@ -435,6 +576,10 @@
 .download-tasks-list::-webkit-scrollbar-thumb {
   background-color: var(--gray-300);
   border-radius: 20px;
+}
+
+.task-item:not([hidden]) {
+  display: flex;
 }
 
 .task-item {

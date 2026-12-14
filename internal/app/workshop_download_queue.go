@@ -11,6 +11,7 @@ import (
 // an entry. A persisted pending task is restored paused, never dispatched.
 // Queue membership, reservations and task state all change under the same mu.
 func (m *TaskManager) enqueueLocked(task *DownloadTask) {
+	task.attempt++
 	task.Status = "pending"
 	task.queued = m.waiting.PushBack(task)
 }

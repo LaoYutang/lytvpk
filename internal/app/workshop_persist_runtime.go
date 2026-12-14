@@ -52,11 +52,11 @@ func (a *App) snapshotDownloadTasks() []persistedDownloadTask {
 
 // A restart is saved with the same checkpoint validation as any other
 // snapshot, before updating the stopped task in the live map.
-func (a *App) snapshotDownloadTasksWith(restart *DownloadTask) []persistedDownloadTask {
+func (a *App) snapshotDownloadTasksWith(restarts map[string]*DownloadTask) []persistedDownloadTask {
 	taskManager.mu.RLock()
 	records := make([]persistedDownloadTask, 0, len(taskManager.tasks))
 	for _, task := range taskManager.tasks {
-		if restart != nil && task.ID == restart.ID {
+		if restart := restarts[task.ID]; restart != nil {
 			task = restart
 		}
 		copy := *task

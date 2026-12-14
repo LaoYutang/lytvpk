@@ -1,7 +1,9 @@
 import { getCurrentPage } from "../../core/ui-shell.js";
-import { refreshTaskList, subscribeToDownloadTasks } from "./task-list.js";
+import { refreshTaskList, setupTaskGroups, subscribeToDownloadTasks } from "./task-list.js";
 import { createDownloadFlight } from "./download-flight.js";
 import { createDownloadCounter } from "./download-count.js";
+import { positionDownloadIndicator } from "./nav-indicator.js";
+import { updateTaskGroupIndicator } from "./task-groups.js";
 
 let activeTab = "parse";
 let feedbackGeneration = 0;
@@ -18,6 +20,7 @@ export function initDownloadsPage() {
   const nav = document.querySelector(".downloads-tabs");
   if (!nav) return;
   initialized = true;
+  setupTaskGroups();
   subscribeToDownloadTasks((ids) => taskCounter.update(ids));
 
   nav.querySelectorAll("[data-downloads-tab]").forEach((button) => {
@@ -62,7 +65,9 @@ export function selectDownloadsTab(tab, { focus = false } = {}) {
   const previous = activeTab;
   activeTab = tab;
   const content = document.querySelector(".downloads-content");
-  if (content) content.dataset.settingsDirection = tab === "tasks" ? "down" : "up";
+  if (content && (previous !== tab || !content.dataset.settingsDirection)) {
+    content.dataset.settingsDirection = tab === "tasks" ? "down" : "up";
+  }
   for (const name of ["parse", "tasks"]) {
     const button = document.getElementById(`downloads-tab-${name}`);
     const panel = document.getElementById(`downloads-panel-${name}`);
@@ -73,9 +78,12 @@ export function selectDownloadsTab(tab, { focus = false } = {}) {
     panel?.classList.toggle("active", selected);
     if (panel) panel.hidden = !selected;
   }
+  const groups = document.getElementById("task-groups");
+  if (previous !== tab && tab === "parse" && groups?.contains(document.activeElement)) focus = true;
+  if (focus) document.getElementById(`downloads-tab-${tab}`)?.focus({ preventScroll: true });
+  if (groups && previous !== tab) groups.inert = tab !== "tasks";
   updateTabIndicator(previous === tab);
   if (tab === "tasks") void refreshTaskList();
-  if (focus) document.getElementById(`downloads-tab-${tab}`)?.focus({ preventScroll: true });
 }
 
 export function focusDownloadsTab() {
@@ -85,23 +93,9 @@ export function focusDownloadsTab() {
 
 function updateTabIndicator(skipTransition = false) {
   const nav = document.querySelector(".downloads-tabs");
-  const indicator = nav?.querySelector(".settings-active-indicator");
   const selected = document.getElementById(`downloads-tab-${activeTab}`);
-  if (!nav || !indicator || !selected || nav.getBoundingClientRect().width === 0) return;
-  if (skipTransition) indicator.style.transition = "none";
-  const navRect = nav.getBoundingClientRect();
-  const rect = selected.getBoundingClientRect();
-  const horizontal = window.matchMedia("(max-width: 640px)").matches;
-  nav.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
-  indicator.style.width = horizontal ? `${rect.width}px` : "";
-  indicator.style.height = `${rect.height}px`;
-  indicator.style.transform = horizontal
-    ? `translate(${rect.left - navRect.left + nav.scrollLeft}px, ${rect.top - navRect.top}px)`
-    : `translateY(${rect.top - navRect.top + nav.scrollTop}px)`;
-  if (skipTransition) {
-    void indicator.offsetHeight;
-    indicator.style.transition = "";
-  }
+  positionDownloadIndicator(nav, selected, skipTransition);
+  if (activeTab === "tasks") updateTaskGroupIndicator(true);
 }
 
 export function captureDownloadOrigin(button) {
