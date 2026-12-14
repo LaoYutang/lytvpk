@@ -31,6 +31,9 @@ export namespace app {
 	export class MCPSettings {
 	    enabled: boolean;
 	    workshopAccess: boolean;
+	    modDownloadAccess: boolean;
+	    modReadAccess: boolean;
+	    modWriteAccess: boolean;
 	    port: number;
 	
 	    static createFrom(source: any = {}) {
@@ -41,6 +44,9 @@ export namespace app {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.enabled = source["enabled"];
 	        this.workshopAccess = source["workshopAccess"];
+	        this.modDownloadAccess = source["modDownloadAccess"];
+	        this.modReadAccess = source["modReadAccess"];
+	        this.modWriteAccess = source["modWriteAccess"];
 	        this.port = source["port"];
 	    }
 	}
@@ -104,11 +110,13 @@ export namespace app {
 	}
 	export class ConfigFile {
 	    apiLine: string;
+	    workshopProxy: network.WorkshopProxyConfig;
 	    workshopDNS?: WorkshopDNSConfig;
 	    modRotationConfig: RotationConfig;
 	    workshopPreferredIP?: boolean;
 	    workshopFixedIP?: string;
 	    workshopIPOperator?: string;
+	    maxConcurrentDownloads: number;
 	    workshopMetaEnabled?: boolean;
 	    workshopUpdateCheckEnabled?: boolean;
 	    workshopBrowserTarget?: string;
@@ -142,11 +150,13 @@ export namespace app {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.apiLine = source["apiLine"];
+	        this.workshopProxy = this.convertValues(source["workshopProxy"], network.WorkshopProxyConfig);
 	        this.workshopDNS = this.convertValues(source["workshopDNS"], WorkshopDNSConfig);
 	        this.modRotationConfig = this.convertValues(source["modRotationConfig"], RotationConfig);
 	        this.workshopPreferredIP = source["workshopPreferredIP"];
 	        this.workshopFixedIP = source["workshopFixedIP"];
 	        this.workshopIPOperator = source["workshopIPOperator"];
+	        this.maxConcurrentDownloads = source["maxConcurrentDownloads"];
 	        this.workshopMetaEnabled = source["workshopMetaEnabled"];
 	        this.workshopUpdateCheckEnabled = source["workshopUpdateCheckEnabled"];
 	        this.workshopBrowserTarget = source["workshopBrowserTarget"];
@@ -281,6 +291,60 @@ export namespace app {
 		}
 	}
 	
+	export class DownloadBatchFailure {
+	    id: string;
+	    error: string;
+
+	    static createFrom(source: any = {}) {
+	        return new DownloadBatchFailure(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.error = source["error"];
+	    }
+	}
+	export class DownloadBatchResult {
+	    applied: number;
+	    skipped: number;
+	    failures: DownloadBatchFailure[];
+	    confirmation: string;
+	    known: number;
+	    unknown: number;
+
+	    static createFrom(source: any = {}) {
+	        return new DownloadBatchResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.applied = source["applied"];
+	        this.skipped = source["skipped"];
+	        this.failures = this.convertValues(source["failures"], DownloadBatchFailure);
+	        this.confirmation = source["confirmation"];
+	        this.known = source["known"];
+	        this.unknown = source["unknown"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class DownloadExitRisk {
 	    downloads: boolean;
 	    downloadLossRisk: boolean;
@@ -472,6 +536,82 @@ export namespace app {
 		}
 	}
 	
+	export class RecentServer {
+	    name: string;
+	    address: string;
+	    lastConnectedAt: number;
+
+	    static createFrom(source: any = {}) {
+	        return new RecentServer(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.address = source["address"];
+	        this.lastConnectedAt = source["lastConnectedAt"];
+	    }
+	}
+	export class SavedServer {
+	    id?: string;
+	    name: string;
+	    address: string;
+	    weight: number;
+	    panelUrl?: string;
+	    panelPassword?: string;
+	    panelPasswordEncrypted?: string;
+	    panelPasswordSet?: boolean;
+	    clearPanelPassword?: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new SavedServer(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.address = source["address"];
+	        this.weight = source["weight"];
+	        this.panelUrl = source["panelUrl"];
+	        this.panelPassword = source["panelPassword"];
+	        this.panelPasswordEncrypted = source["panelPasswordEncrypted"];
+	        this.panelPasswordSet = source["panelPasswordSet"];
+	        this.clearPanelPassword = source["clearPanelPassword"];
+	    }
+	}
+	export class ServerStorage {
+	    servers: SavedServer[];
+	    recentServers: RecentServer[];
+
+	    static createFrom(source: any = {}) {
+	        return new ServerStorage(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.servers = this.convertValues(source["servers"], SavedServer);
+	        this.recentServers = this.convertValues(source["recentServers"], RecentServer);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class FavoriteServerBatchResult {
 	    added: number;
 	    storage: ServerStorage;
@@ -1024,52 +1164,10 @@ export namespace app {
 		}
 	}
 	
-	export class RecentServer {
-	    name: string;
-	    address: string;
-	    lastConnectedAt: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new RecentServer(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.name = source["name"];
-	        this.address = source["address"];
-	        this.lastConnectedAt = source["lastConnectedAt"];
-	    }
-	}
 	
 	
-	export class SavedServer {
-	    id?: string;
-	    name: string;
-	    address: string;
-	    weight: number;
-	    panelUrl?: string;
-	    panelPassword?: string;
-	    panelPasswordEncrypted?: string;
-	    panelPasswordSet?: boolean;
-	    clearPanelPassword?: boolean;
 	
-	    static createFrom(source: any = {}) {
-	        return new SavedServer(source);
-	    }
 	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.name = source["name"];
-	        this.address = source["address"];
-	        this.weight = source["weight"];
-	        this.panelUrl = source["panelUrl"];
-	        this.panelPassword = source["panelPassword"];
-	        this.panelPasswordEncrypted = source["panelPasswordEncrypted"];
-	        this.panelPasswordSet = source["panelPasswordSet"];
-	        this.clearPanelPassword = source["clearPanelPassword"];
-	    }
-	}
 	export class ServerInfo {
 	    name: string;
 	    map: string;
@@ -1092,38 +1190,7 @@ export namespace app {
 	        this.mode = source["mode"];
 	    }
 	}
-	export class ServerStorage {
-	    servers: SavedServer[];
-	    recentServers: RecentServer[];
 	
-	    static createFrom(source: any = {}) {
-	        return new ServerStorage(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.servers = this.convertValues(source["servers"], SavedServer);
-	        this.recentServers = this.convertValues(source["recentServers"], RecentServer);
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
 	export class SnapshotRestoreFile {
 	    kind: string;
 	    fileName: string;
@@ -3087,6 +3154,24 @@ export namespace network {
 	        this.ip = source["ip"];
 	        this.category = source["category"];
 	        this.recommend = source["recommend"];
+	    }
+	}
+	export class WorkshopProxyConfig {
+	    enabled: boolean;
+	    type: string;
+	    host: string;
+	    port: number;
+
+	    static createFrom(source: any = {}) {
+	        return new WorkshopProxyConfig(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.type = source["type"];
+	        this.host = source["host"];
+	        this.port = source["port"];
 	    }
 	}
 

@@ -25,19 +25,19 @@ func (a *App) getMapNameWithOperation(operation apiOperation, mapCode string) (s
 	}
 	request, err := http.NewRequestWithContext(operation.ctx, http.MethodGet, strings.TrimRight(operation.endpoints.MapBaseURL, "/")+"/"+url.PathEscape(mapCode), nil)
 	if err != nil {
-		return "", network.NewAPIRequestError(operation.line, err)
+		return "", network.NewAPIRequestError(operation.mapLine, err)
 	}
 	response, err := operation.mapClient.Do(request)
 	if err != nil {
-		return "", network.NewAPIRequestError(operation.line, err)
+		return "", network.NewAPIRequestError(operation.mapLine, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return "", network.NewAPIStatusError(operation.line, response.StatusCode, response.Header.Get("Retry-After"))
+		return "", network.NewAPIStatusError(operation.mapLine, response.StatusCode, response.Header.Get("Retry-After"))
 	}
 	content, err := io.ReadAll(io.LimitReader(response.Body, 64<<10))
 	if err != nil {
-		return "", network.NewAPIRequestError(operation.line, err)
+		return "", network.NewAPIRequestError(operation.mapLine, err)
 	}
 	return strings.TrimSpace(string(content)), nil
 }

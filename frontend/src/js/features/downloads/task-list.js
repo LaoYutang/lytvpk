@@ -1,6 +1,7 @@
 import { showError, showNotification } from "../../core/toast.js";
 import { showConfirmModal } from "../modals/confirm.js";
 import { appState } from "../state.js";
+import { subscribeWorkshopProxyChange, workshopImageURL } from "../../core/workshop-connection.js";
 import { appendInstalledBadge, normalizeWorkshopID, updateInstalledBadge } from "../workshop/installed.js";
 import { refreshFilesKeepFilter } from "../file-list/filters.js";
 import { renameFile } from "../file-list/operations.js";
@@ -32,6 +33,14 @@ const movementAnimations = new WeakMap();
 const taskListeners = new Set();
 let publishedTaskIds = "";
 let renderFrame = null;
+
+subscribeWorkshopProxyChange(() => {
+  const container = document.getElementById("download-tasks-list");
+  for (const row of container?.children || []) {
+    const record = rowRecords.get(row);
+    if (record) patchTaskElement(row, record.task);
+  }
+});
 
 export function setupTaskGroups() {
   selectedGroup = "active";
@@ -311,7 +320,7 @@ function patchTaskElement(row, task) {
   record.pause.setAttribute("aria-label", record.pause.title);
   record.notice.textContent = task.notice || "";
   record.notice.hidden = !task.notice;
-  const previewUrl = safePreviewUrl(task.preview_url);
+  const previewUrl = workshopImageURL(safePreviewUrl(task.preview_url));
   if (record.previewUrl !== previewUrl) {
     record.previewUrl = previewUrl;
     if (record.previewUrl) {

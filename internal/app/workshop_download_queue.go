@@ -5,6 +5,8 @@ import (
 	"log"
 
 	"github.com/panjf2000/ants/v2"
+
+	"vpk-manager/internal/network"
 )
 
 // The FIFO is session-only. Only an explicit admission, resume or retry adds
@@ -36,21 +38,23 @@ func (m *TaskManager) pauseLocked(task *DownloadTask) {
 
 // Called under downloadExitMu. Read the limit through reservation so a
 // concurrent decrease cannot leave a dispatcher using a stale limit.
-func (a *App) reserveDownload() (*DownloadTask, context.Context) {
+func (a *App) reserveDownload() (*DownloadTask, context.Context, network.WorkshopProxyConfig) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	taskManager.mu.Lock()
 	defer taskManager.mu.Unlock()
 	next := taskManager.waiting.Front()
 	if next == nil || taskManager.running >= normalizedMaxConcurrentDownloads(a.maxConcurrentDownloads) {
-		return nil, nil
+		return nil, nil, network.WorkshopProxyConfig{}
 	}
 	task := taskManager.waiting.Remove(next).(*DownloadTask)
 	task.queued = nil
 	ctx, cancel := context.WithCancel(context.Background())
 	task.cancelFunc = cancel
 	taskManager.running++
-	return task, ctx
+	// One immutable route per attempt, including all ranges, retries and sidecars.
+	// A waiting, resumed or retried task gets the current settings at reservation.
+	return task, ctx, a.workshopProxyLocked()
 }
 
 func (a *App) scheduleDownloads() {
@@ -64,11 +68,11 @@ func (a *App) dispatchDownloads(submit func(func()) error) {
 	a.downloadExitMu.Lock()
 	defer a.downloadExitMu.Unlock()
 	for !a.downloadExitRequested {
-		task, ctx := a.reserveDownload()
+		task, ctx, proxy := a.reserveDownload()
 		if task == nil {
 			return
 		}
-		if err := submit(func() { a.processDownloadTask(ctx, task, task.FileUrl) }); err != nil {
+		if err := submit(func() { a.processDownloadTask(ctx, task, task.FileUrl, proxy) }); err != nil {
 			log.Printf("启动下载任务失败: %v", err)
 			taskManager.mu.Lock()
 			if task.Status == "pending" {

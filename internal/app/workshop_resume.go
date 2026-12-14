@@ -98,7 +98,7 @@ func (a *App) resetOpenSingleDownload(task *DownloadTask, out *os.File, reason s
 	return err
 }
 
-func (a *App) downloadSingle(ctx context.Context, task *DownloadTask, downloadURL, bestIP, tempDir string) (string, string, error) {
+func (a *App) downloadSingle(ctx context.Context, task *DownloadTask, downloadURL string, client workshopTransferClient, tempDir string) (string, string, error) {
 	tempPath := filepath.Join(tempDir, task.ID+"_single")
 	taskManager.mu.RLock()
 	state := task.transfer
@@ -154,9 +154,6 @@ func (a *App) downloadSingle(ctx context.Context, task *DownloadTask, downloadUR
 	taskManager.mu.Unlock()
 	a.emitDownloadTaskEvent("task_updated", task)
 
-	transport := buildDownloadTransport(bestIP, downloadURL)
-	defer transport.CloseIdleConnections()
-	client := newWorkshopDownloadClient(transport, 0, task.policy != "")
 	var resp *http.Response
 	for {
 		for attempt := 0; attempt < 3; attempt++ {
@@ -186,7 +183,7 @@ func (a *App) downloadSingle(ctx context.Context, task *DownloadTask, downloadUR
 				if ctx.Err() != nil {
 					return "", "", ctx.Err()
 				}
-				if attempt == 2 {
+				if attempt == 2 || errors.Is(reqErr, errDownloadProxy) || errors.Is(reqErr, errMCPWorkshopDownloadURL) {
 					return "", "", reqErr
 				}
 				continue
@@ -255,9 +252,15 @@ func (a *App) downloadSingle(ctx context.Context, task *DownloadTask, downloadUR
 	a.emitDownloadTaskEvent("task_updated", task)
 
 	counter := &TaskWriteCounter{App: a, Task: task, Total: total, Current: offset, LastBytes: offset, LastTime: time.Now()}
-	if _, err := io.Copy(out, io.TeeReader(resp.Body, counter)); err != nil {
-		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	if written, err := io.Copy(out, io.TeeReader(resp.Body, counter)); err != nil {
+		if ctx.Err() != nil {
 			return "", "", ctx.Err()
+		}
+		if errors.Is(err, errDownloadProxy) {
+			// Short reads may not have crossed a progress update threshold.
+			taskManager.mu.Lock()
+			task.DownloadedSize = offset + written
+			taskManager.mu.Unlock()
 		}
 		return "", "", err
 	}

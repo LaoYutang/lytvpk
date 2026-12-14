@@ -101,6 +101,7 @@ type App struct {
 	modRotationConfig              RotationConfig
 	workshopPreferredIP            bool
 	workshopDNSConfig              WorkshopDNSConfig
+	workshopProxyConfig            network.WorkshopProxyConfig
 	workshopNetwork                *workshopNetworkClients
 	apiLine                        network.APILine
 	apiGeneration                  uint64
@@ -142,37 +143,38 @@ type App struct {
 
 // ConfigFile 定义配置文件结构
 type ConfigFile struct {
-	APILine                        string             `json:"apiLine"`
-	WorkshopDNS                    *WorkshopDNSConfig `json:"workshopDNS,omitempty"`
-	ModRotationConfig              RotationConfig     `json:"modRotationConfig"`
-	WorkshopPreferredIP            *bool              `json:"workshopPreferredIP,omitempty"`
-	WorkshopFixedIP                *string            `json:"workshopFixedIP,omitempty"`
-	WorkshopIPOperator             string             `json:"workshopIPOperator,omitempty"`
-	MaxConcurrentDownloads         int                `json:"maxConcurrentDownloads"`
-	WorkshopMetaEnabled            *bool              `json:"workshopMetaEnabled,omitempty"`
-	WorkshopUpdateCheckEnabled     *bool              `json:"workshopUpdateCheckEnabled,omitempty"`
-	WorkshopBrowserTarget          *string            `json:"workshopBrowserTarget,omitempty"`
-	WorkshopTranslateProvider      *string            `json:"workshopTranslateProvider,omitempty"`
-	WorkshopTranslateCustomBaseURL string             `json:"workshopTranslateCustomBaseURL,omitempty"`
-	WorkshopTranslateCustomAPIKey  string             `json:"workshopTranslateCustomAPIKey,omitempty"`
-	WorkshopTranslateCustomModelId string             `json:"workshopTranslateCustomModelId,omitempty"`
-	DefaultDirectory               string             `json:"defaultDirectory"`
-	SavedDirectories               []SavedDirectory   `json:"savedDirectories"`
-	LastActiveDirectory            string             `json:"lastActiveDirectory"`
-	DisplayMode                    string             `json:"displayMode"`
-	ServerDisplayMode              string             `json:"serverDisplayMode"`
-	SortType                       string             `json:"sortType"`
-	SortOrder                      string             `json:"sortOrder"`
-	FilterLayoutMode               string             `json:"filterLayoutMode"`
-	BoxSelectionEnabled            *bool              `json:"boxSelectionEnabled,omitempty"`
-	CtrlClickSelectionEnabled      *bool              `json:"ctrlClickSelectionEnabled,omitempty"`
-	Theme                          string             `json:"theme"`
-	IgnoredVersion                 string             `json:"ignoredVersion"`
-	LastUpdateCheckTime            string             `json:"lastUpdateCheckTime"`
-	WindowState                    *WindowState       `json:"windowState,omitempty"`
-	SnapshotDirectory              string             `json:"snapshotDirectory,omitempty"`
-	MCPSettings                    MCPSettings        `json:"mcpSettings,omitempty"`
-	MCPTokenDigest                 string             `json:"mcpTokenDigest,omitempty"`
+	APILine                        string                      `json:"apiLine"`
+	WorkshopProxy                  network.WorkshopProxyConfig `json:"workshopProxy"`
+	WorkshopDNS                    *WorkshopDNSConfig          `json:"workshopDNS,omitempty"`
+	ModRotationConfig              RotationConfig              `json:"modRotationConfig"`
+	WorkshopPreferredIP            *bool                       `json:"workshopPreferredIP,omitempty"`
+	WorkshopFixedIP                *string                     `json:"workshopFixedIP,omitempty"`
+	WorkshopIPOperator             string                      `json:"workshopIPOperator,omitempty"`
+	MaxConcurrentDownloads         int                         `json:"maxConcurrentDownloads"`
+	WorkshopMetaEnabled            *bool                       `json:"workshopMetaEnabled,omitempty"`
+	WorkshopUpdateCheckEnabled     *bool                       `json:"workshopUpdateCheckEnabled,omitempty"`
+	WorkshopBrowserTarget          *string                     `json:"workshopBrowserTarget,omitempty"`
+	WorkshopTranslateProvider      *string                     `json:"workshopTranslateProvider,omitempty"`
+	WorkshopTranslateCustomBaseURL string                      `json:"workshopTranslateCustomBaseURL,omitempty"`
+	WorkshopTranslateCustomAPIKey  string                      `json:"workshopTranslateCustomAPIKey,omitempty"`
+	WorkshopTranslateCustomModelId string                      `json:"workshopTranslateCustomModelId,omitempty"`
+	DefaultDirectory               string                      `json:"defaultDirectory"`
+	SavedDirectories               []SavedDirectory            `json:"savedDirectories"`
+	LastActiveDirectory            string                      `json:"lastActiveDirectory"`
+	DisplayMode                    string                      `json:"displayMode"`
+	ServerDisplayMode              string                      `json:"serverDisplayMode"`
+	SortType                       string                      `json:"sortType"`
+	SortOrder                      string                      `json:"sortOrder"`
+	FilterLayoutMode               string                      `json:"filterLayoutMode"`
+	BoxSelectionEnabled            *bool                       `json:"boxSelectionEnabled,omitempty"`
+	CtrlClickSelectionEnabled      *bool                       `json:"ctrlClickSelectionEnabled,omitempty"`
+	Theme                          string                      `json:"theme"`
+	IgnoredVersion                 string                      `json:"ignoredVersion"`
+	LastUpdateCheckTime            string                      `json:"lastUpdateCheckTime"`
+	WindowState                    *WindowState                `json:"windowState,omitempty"`
+	SnapshotDirectory              string                      `json:"snapshotDirectory,omitempty"`
+	MCPSettings                    MCPSettings                 `json:"mcpSettings,omitempty"`
+	MCPTokenDigest                 string                      `json:"mcpTokenDigest,omitempty"`
 	// v2: localStorage migrated; v3: workshop DNS; v4: sorting; v5: API line.
 	// v6: server view; v7: preferred Workshop IP operator; v8: MCP settings.
 	// v9: configurable local MCP port.

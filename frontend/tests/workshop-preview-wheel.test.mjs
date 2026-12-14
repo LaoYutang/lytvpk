@@ -13,7 +13,7 @@ globalThis.document = Object.assign(new EventTarget(), {
 });
 globalThis.window = {};
 globalThis.WheelEvent = { DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 };
-const { setWorkshopPreviewImages } = await import("../src/js/features/workshop/detail-images.js");
+const { getWorkshopPreviewImages, setWorkshopPreviewImages } = await import("../src/js/features/workshop/detail-images.js");
 document.dispatchEvent(new Event("DOMContentLoaded"));
 
 test.beforeEach(() => {
@@ -29,6 +29,12 @@ function wheel(deltaY, timeStamp, ctrlKey = false) {
   modal.dispatchEvent(event);
   return event;
 }
+
+test("discard empty or rejected image records before opening the gallery", () => {
+  assert.deepEqual(getWorkshopPreviewImages({
+    previews: [null, { preview_url: "" }, {}, images[0], { preview_url: images[1] }],
+  }), images.slice(0, 2));
+});
 
 test("a steadily decaying touchpad tail stays on the first new image", () => {
   wheel(64, 0);

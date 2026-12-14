@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	configMigrationVersion        = 12
+	configMigrationVersion        = 13
 	localStorageMigrationVersion  = 2
 	defaultMaxConcurrentDownloads = 3
 )
@@ -37,6 +37,7 @@ func (config *ConfigFile) UnmarshalJSON(data []byte) error {
 	input := struct {
 		*fields
 		MaxConcurrentDownloads json.RawMessage `json:"maxConcurrentDownloads"`
+		WorkshopProxy          json.RawMessage `json:"workshopProxy"`
 	}{fields: (*fields)(config)}
 	if err := json.Unmarshal(data, &input); err != nil {
 		return err
@@ -46,6 +47,15 @@ func (config *ConfigFile) UnmarshalJSON(data []byte) error {
 		limit = defaultMaxConcurrentDownloads
 	}
 	config.MaxConcurrentDownloads = normalizedMaxConcurrentDownloads(limit)
+	// Treat a damaged proxy field separately from other preferences. Keep
+	// malformed active settings blocked until the user repairs or disables them.
+	if len(input.WorkshopProxy) > 0 {
+		var proxy network.WorkshopProxyConfig
+		if err := json.Unmarshal(input.WorkshopProxy, &proxy); err != nil {
+			proxy = network.WorkshopProxyConfig{Enabled: true}
+		}
+		config.WorkshopProxy = proxy
+	}
 	return nil
 }
 
@@ -92,6 +102,7 @@ func (a *App) loadConfig() {
 		a.mu.RLock()
 		defer a.mu.RUnlock()
 		network.GlobalIPSelector.SetAPILine(a.apiLineLocked())
+		a.applyWorkshopProxyLocked()
 		network.GlobalIPSelector.ApplySettings(a.workshopPreferredIP, a.workshopFixedIP, a.workshopIPOperator)
 	}()
 	a.ensureConfigPaths()
@@ -175,6 +186,12 @@ func (a *App) loadConfig() {
 	a.snapshotDirectory = strings.TrimSpace(config.SnapshotDirectory)
 	// New MCP permissions use false when missing from older settings.
 	a.mcpSettings = config.MCPSettings.normalized()
+	proxy, err := a.validateWorkshopProxyLocked(config.WorkshopProxy)
+	if err != nil {
+		proxy = network.WorkshopProxyConfig{Enabled: config.WorkshopProxy.Enabled, Type: "http"}
+		log.Print("工坊代理设置无效，请在网络设置中重新配置")
+	}
+	a.workshopProxyConfig = proxy
 	a.mcpTokenDigest = normalizeMCPTokenDigest(config.MCPTokenDigest)
 	if config.WindowState != nil && config.WindowState.Width > 0 && config.WindowState.Height > 0 {
 		a.windowState = *config.WindowState
@@ -231,6 +248,7 @@ func (a *App) snapshotConfigLocked() ConfigFile {
 
 	return ConfigFile{
 		APILine:                        string(a.apiLineLocked()),
+		WorkshopProxy:                  a.workshopProxyLocked(),
 		WorkshopDNS:                    &dnsConfig,
 		ModRotationConfig:              a.modRotationConfig,
 		WorkshopPreferredIP:            &preferredIP,
@@ -276,6 +294,7 @@ func (a *App) writeConfigFile(config ConfigFile) error {
 	}
 	config.WorkshopDNS = &dnsConfig
 	config.APILine = string(a.apiLineLocked())
+	config.WorkshopProxy = a.workshopProxyLocked()
 	preferredIP, fixedIP := a.workshopPreferredIP, a.workshopFixedIP
 	config.WorkshopPreferredIP = &preferredIP
 	config.WorkshopFixedIP = &fixedIP

@@ -159,9 +159,13 @@ export function GetWorkshopIPOptions():Promise<Array<network.IPOption>>;
 
 export function GetWorkshopIPSettings():Promise<app.WorkshopIPSettings>;
 
+export function GetWorkshopImageBaseURL():Promise<string>;
+
 export function GetWorkshopMetaEnabled():Promise<boolean>;
 
 export function GetWorkshopPreferredIP():Promise<boolean>;
+
+export function GetWorkshopProxyConfig():Promise<network.WorkshopProxyConfig>;
 
 export function GetWorkshopTranslateCustomBaseURL():Promise<string>;
 
@@ -227,6 +231,8 @@ export function ParseWorkshopID(arg1:string):Promise<string>;
 
 export function PauseDownloadTask(arg1:string):Promise<void>;
 
+export function PauseDownloadTasks(arg1:Array<string>,arg2:string):Promise<app.DownloadBatchResult>;
+
 export function PreviewSnapshotRestore(arg1:string):Promise<app.SnapshotRestorePlan>;
 
 export function RenameSnapshot(arg1:string,arg2:string):Promise<void>;
@@ -243,7 +249,11 @@ export function RestoreProblemModScan():Promise<app.ProblemModScanSession>;
 
 export function ResumeDownloadTask(arg1:string):Promise<void>;
 
+export function ResumeDownloadTasks(arg1:Array<string>):Promise<app.DownloadBatchResult>;
+
 export function RetryDownloadTask(arg1:string):Promise<void>;
+
+export function RetryFailedDownloadTasks(arg1:Array<string>):Promise<app.DownloadBatchResult>;
 
 export function RetryPanelMapUpload(arg1:string):Promise<void>;
 
@@ -311,6 +321,8 @@ export function SetWorkshopMetaEnabled(arg1:boolean):Promise<void>;
 
 export function SetWorkshopPreferredIP(arg1:boolean):Promise<void>;
 
+export function SetWorkshopProxyConfig(arg1:network.WorkshopProxyConfig):Promise<void>;
+
 export function SetWorkshopTranslateCustomAPIKey(arg1:string):Promise<void>;
 
 export function SetWorkshopTranslateCustomBaseURL(arg1:string):Promise<void>;
@@ -334,6 +346,8 @@ export function StartProblemModScanWithFixed(arg1:Array<string>):Promise<app.Pro
 export function SubmitProblemModScanResult(arg1:string):Promise<app.ProblemModScanSession>;
 
 export function TestMirrorsLatency(arg1:boolean):Promise<void>;
+
+export function TestWorkshopProxy(arg1:network.WorkshopProxyConfig):Promise<string>;
 
 export function ToggleVPKFile(arg1:string):Promise<void>;
 

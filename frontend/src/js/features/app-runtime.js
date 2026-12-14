@@ -84,7 +84,7 @@ import {
   initWatchLaterStorage,
 } from "./workshop/workshop-browser.js";
 import { showError, showNotification, handleError } from "../core/toast.js";
-import { getAPILineSnapshot, isCurrentAPILine } from "../core/api-line.js";
+import { getWorkshopRoute, isCurrentWorkshopRoute, setWorkshopImageBaseURL } from "../core/workshop-connection.js";
 import { showWorkshopRequestError } from "./workshop/request-error.js";
 import { showWorkshopUpdateResult } from "./update/workshop-check.js";
 import { appState, applyConfigToAppState } from "./state.js";
@@ -189,6 +189,10 @@ import {
   SetWorkshopIPSettings,
   ReselectWorkshopIP,
   GetWorkshopDNSConfig,
+  GetWorkshopProxyConfig,
+  SetWorkshopProxyConfig,
+  TestWorkshopProxy,
+  GetWorkshopImageBaseURL,
   SetWorkshopDNSConfig,
   GetAPILine,
   SetAPILine,
@@ -385,6 +389,9 @@ configureSettings({
   SetWorkshopIPSettings,
   ReselectWorkshopIP,
   GetWorkshopDNSConfig,
+  GetWorkshopProxyConfig,
+  SetWorkshopProxyConfig,
+  TestWorkshopProxy,
   SetWorkshopDNSConfig,
   GetAPILine,
   SetAPILine,
@@ -453,17 +460,17 @@ async function runScheduledWorkshopUpdateCheck() {
   };
   if (_updateCheckPending || !isEnabled()) return;
   _updateCheckPending = true;
-  const snapshot = getAPILineSnapshot();
+  const snapshot = getWorkshopRoute();
   const line = snapshot.line;
   try {
     const result = await CheckModUpdates();
-    if (!isCurrentAPILine(snapshot) || !isEnabled()) return;
+    if (!isCurrentWorkshopRoute(snapshot) || !isEnabled()) return;
     if (!showWorkshopUpdateResult(result, { line, onRetry: runScheduledWorkshopUpdateCheck, notify: showNotification })) return;
     const nextConfig = getConfig();
     nextConfig.lastUpdateCheckTime = String(Date.now());
     saveConfig(nextConfig);
   } catch (err) {
-    if (!isCurrentAPILine(snapshot) || !isEnabled()) return;
+    if (!isCurrentWorkshopRoute(snapshot) || !isEnabled()) return;
     showWorkshopRequestError({
       title: "更新检查未完成",
       error: err,
@@ -616,6 +623,7 @@ async function initializeApp() {
     console.error("旧配置迁移失败，已保留旧浏览器存储数据:", error);
   }
 
+  setWorkshopImageBaseURL(await GetWorkshopImageBaseURL().catch(() => ""));
   await initConfig();
   applyConfigToAppState();
   await initServerStorage();
@@ -670,12 +678,12 @@ function setupSettingsAndAboutListeners() {
   document.addEventListener("workshop:open-line-settings", async () => {
     await showGlobalSettings();
     if (getCurrentPage() !== "settings") return;
-    const form = document.getElementById("settings-api-line-form");
+    const form = document.getElementById("settings-api-line-form") || document.getElementById("settings-proxy-form");
     if (!form?.isConnected) return;
     document.querySelector('#settings-page-content .settings-nav-item[data-panel="network"]')?.click();
     form.scrollIntoView({ behavior: "smooth", block: "center" });
     form.setAttribute("tabindex", "-1");
-    form.setAttribute("aria-label", "API 线路设置");
+    form.setAttribute("aria-label", "工坊网络设置");
     form.focus({ preventScroll: true });
   });
   document.addEventListener("app:page-change", (event) => {
@@ -1309,7 +1317,7 @@ function setupWailsEvents() {
   // 监听Mod更新检测事件
   EventsOn("mod_update_check_complete", (result, fromSetting) => {
     refreshFilesKeepFilter();
-    if (fromSetting && result?.line === getAPILineSnapshot().line) {
+    if (fromSetting && result?.line === getWorkshopRoute().line) {
       showWorkshopUpdateResult(result, { line: result.line, onRetry: runScheduledWorkshopUpdateCheck, notify: showNotification });
     }
   });

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import test from 'node:test';
-import { getAPILineSnapshot, isCurrentAPILine, setAPILineState } from '../src/js/core/api-line.js';
+import { setAPILineState } from '../src/js/core/api-line.js';
+import { getWorkshopRoute, isCurrentWorkshopRoute } from '../src/js/core/workshop-connection.js';
 
 const settings = await readFile(new URL('../src/js/features/settings/settings-page.js', import.meta.url), 'utf8');
 const runtime = await readFile(new URL('../src/js/features/app-runtime.js', import.meta.url), 'utf8');
@@ -19,7 +20,7 @@ function harness(mode) {
   let response = { failed_count: 1, first_error: '主线路请求失败（HTTP 500），请稍后重试', total_updates: 0, line: 'primary' };
   let calls = 0, refreshes = 0;
   const check = async () => { calls++; return typeof response === 'function' ? response() : response; };
-  const common = { document, getAPILineSnapshot, isCurrentAPILine, showNotification(...args) { notifications.push(args); }, showWorkshopRequestError(options) { notices.push(options); }, getConfig() { return config; }, saveConfig(value) { saved.push({ ...value }); }, CheckModUpdates: check };
+  const common = { document, getWorkshopRoute, isCurrentWorkshopRoute, showNotification(...args) { notifications.push(args); }, showWorkshopRequestError(options) { notices.push(options); }, getConfig() { return config; }, saveConfig(value) { saved.push({ ...value }); }, CheckModUpdates: check };
   const context = vm.createContext(common);
   vm.runInContext(feedback.slice(feedback.indexOf('export function ') + 'export '.length), context);
   if (mode === 'manual') {
@@ -172,7 +173,7 @@ test('enabling update checks reports its unavailable result once on the selected
   let received, refreshes = 0;
   const context = vm.createContext({
     EventsOn(_event, fn) { received = fn; }, refreshFilesKeepFilter() { refreshes++; },
-    getAPILineSnapshot: () => ({ line: 'primary' }), runScheduledWorkshopUpdateCheck() {},
+    getWorkshopRoute: () => ({ line: 'primary' }), runScheduledWorkshopUpdateCheck() {},
     showNotification(...args) { notified.push(args); }, showWorkshopRequestError(info) { reports.push(info); },
   });
   vm.runInContext(feedback.slice(feedback.indexOf('export function ') + 'export '.length) + '\n' + eventSource, context);

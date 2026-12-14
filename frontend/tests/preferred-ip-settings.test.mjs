@@ -126,6 +126,7 @@ const hooks = registerHooks({
 const { initConfig, getConfig, saveConfig, updateConfigCache } = await import(configURL);
 const { appendPreferredIPSettings, normalizeFixedIP } = await import("../src/js/features/settings/preferred-ip.js");
 const { appendDownloadLimitSettings } = await import("../src/js/features/settings/download-limit.js");
+const { appendNetworkSettings } = await import("../src/js/features/settings/workshop-proxy.js");
 hooks.deregister();
 
 let persisted;
@@ -192,6 +193,150 @@ function trigger(form) { return form.querySelector("#settings-ip-option-trigger"
 function menu(form) { return form.querySelector("#settings-ip-option-menu"); }
 function status(form) { return form.querySelector("#settings-ip-status"); }
 function error(form) { return form.querySelector("#settings-preferred-ip-error"); }
+
+async function mountNetwork(overrides = {}) {
+  const panel = new Element();
+  panel.id = "settings-panel-network";
+  document.body.append(panel);
+  const tests = [];
+  const saves = [];
+  let candidates = 0;
+  await appendNetworkSettings(document.body, {
+    isCurrentRender: () => panel.isConnected,
+    GetWorkshopProxyConfig: async () => getConfig().workshopProxy,
+    SetWorkshopProxyConfig: async (value) => { saves.push(value); },
+    TestWorkshopProxy: async (value) => { tests.push(value); return "工坊主线路和 Steam CDN 连接成功"; },
+    GetAPILine: async () => getConfig().apiLine,
+    GetWorkshopIPSettings: async () => persisted,
+    GetWorkshopIPOptions: async () => { candidates++; return []; },
+    GetWorkshopDNSConfig: async () => getConfig().workshopDNS,
+    GetCurrentBestIPOption: async () => null,
+    GetCurrentBestIP: async () => "",
+    IsSelectingIP: async () => false,
+    showNotification: (...args) => notifications.push(args),
+    ...overrides,
+  });
+  const byID = (name) => panel.querySelector("#settings-proxy-" + name);
+  const form = byID("form");
+  const proxyToggle = byID("enabled");
+  return {
+    panel, form, proxyToggle, host: byID("host"), port: byID("port"), status: byID("status"),
+    test: form?.querySelector(".btn-ghost"), save: form?.querySelector(".btn-primary"),
+    tests, saves, get candidates() { return candidates; },
+    async setEnabled(value) { proxyToggle.checked = value; await proxyToggle.dispatch("change"); },
+  };
+}
+
+test("one connection card keeps the direct choices and testing a draft never applies it", async () => {
+  updateConfigCache({ apiLine: "backup" });
+  const h = await mountNetwork();
+  const direct = h.panel.querySelector("#settings-network-direct");
+  const dns = h.panel.querySelector("#settings-workshop-dns-form");
+  assert.deepEqual(direct.children.map((child) => child.id), ["settings-api-line-form", "settings-preferred-ip-form"]);
+  assert.equal(h.panel.children.length, 3);
+  assert.equal(h.form.hidden, true);
+  assert.equal(h.host.value + h.port.value, "");
+  await h.setEnabled(true);
+  assert.ok(direct.hidden && dns.hidden && !h.form.hidden);
+  assert.ok(h.panel.querySelector("#settings-max-concurrent-downloads"));
+  await h.test.click();
+  assert.match(h.status.textContent, /代理 IP/);
+  h.host.value = "http://user:password@localhost/";
+  h.port.value = "1080";
+  await h.form.dispatch("submit");
+  assert.doesNotMatch(h.status.textContent, /password/);
+  h.host.value = "localhost";
+  h.port.value = "65536";
+  await h.test.click();
+  assert.match(h.status.textContent, /端口/);
+  assert.deepEqual(h.tests, []);
+  assert.deepEqual(notifications, []);
+  h.port.value = "1080";
+  await h.port.dispatch("input");
+  const types = h.form.querySelectorAll("input[type=radio]");
+  types[0].checked = false;
+  types[1].checked = true;
+  await types[1].dispatch("change");
+  const next = { enabled: true, type: "socks5", host: "localhost", port: 1080 };
+  await h.test.click();
+  assert.deepEqual(h.tests, [next]);
+  assert.deepEqual(notifications, [["工坊主线路和 Steam CDN 连接成功", "success"]]);
+  assert.ok(h.status.hidden);
+  assert.equal(h.status.textContent, "");
+  assert.deepEqual(h.saves, []);
+  assert.equal(getConfig().workshopProxy.enabled, false);
+  await h.form.dispatch("submit");
+  assert.deepEqual(h.saves, [next]);
+  assert.deepEqual(notifications.at(-1), ["工坊代理已启用", "success"]);
+  assert.ok(h.save.hidden);
+  assert.equal(getConfig().apiLine, "backup");
+  assert.deepEqual(getConfig().workshopProxy, next);
+  await h.setEnabled(false);
+  assert.equal(h.form.hidden, true);
+  assert.equal(direct.hidden, false);
+  assert.deepEqual(h.saves[1], { ...next, enabled: false });
+  assert.equal(h.panel.querySelector("input[value=backup]").checked, true);
+  assert.equal(h.panel.querySelector("input[value=alidns]").checked, true);
+  assert.equal(genericSaves, 0);
+});
+
+test("proxy test errors use one redacted error toast and restore the test button", async () => {
+  updateConfigCache({ workshopProxy: { enabled: true, host: "localhost", port: 8080, type: "http" } });
+  const pending = Promise.withResolvers();
+  const h = await mountNetwork({ TestWorkshopProxy: () => pending.promise });
+  const testing = h.test.click();
+  assert.ok(h.test.disabled && h.save.disabled);
+  assert.equal(h.test.textContent, "正在测试…");
+  assert.deepEqual(notifications, []);
+  pending.reject(new Error("Steam CDN 测试失败：http://name:secret@private.invalid"));
+  await testing;
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0][1], "error");
+  assert.match(notifications[0][0], /代理连接失败/);
+  assert.doesNotMatch(notifications[0][0], /secret|private/);
+  assert.ok(h.status.hidden);
+  assert.equal(h.status.textContent, "");
+  assert.equal(h.test.textContent, "测试连接");
+  assert.ok(!h.test.disabled && !h.save.disabled);
+  assert.deepEqual(h.saves, []);
+});
+
+test("a proxy test failing after leaving the settings page stays silent", async () => {
+  updateConfigCache({ workshopProxy: { enabled: true, host: "localhost", port: 8080, type: "http" } });
+  const pending = Promise.withResolvers();
+  const h = await mountNetwork({ TestWorkshopProxy: () => pending.promise });
+  const testing = h.test.click();
+  h.panel.remove();
+  pending.reject(new Error("Steam CDN 测试失败"));
+  await testing;
+  assert.deepEqual(notifications, []);
+});
+
+test("enabled proxy skips candidate loading and late tests cannot overwrite an edit or failed disable", async () => {
+  const proxy = { enabled: true, host: "localhost", port: 8080, type: "http" };
+  updateConfigCache({ workshopProxy: proxy });
+  const pending = Promise.withResolvers();
+  const h = await mountNetwork({
+    TestWorkshopProxy: () => pending.promise,
+    SetWorkshopProxyConfig: async () => { throw new Error("代理连接失败 http://name:secret@private.invalid"); },
+  });
+  assert.equal(h.candidates, 0);
+  assert.equal(h.panel.children.length, 2);
+  assert.equal(h.panel.querySelector("#settings-workshop-dns-form"), null);
+  assert.ok(h.save.hidden);
+  const testing = h.test.click();
+  h.port.value = "1080";
+  await h.port.dispatch("input");
+  assert.equal(h.save.hidden, false);
+  await h.setEnabled(false);
+  pending.resolve("过期的测试结果");
+  await testing;
+  assert.ok(h.proxyToggle.checked && !h.form.hidden);
+  assert.match(h.status.textContent, /保存代理设置失败/);
+  assert.doesNotMatch(h.status.textContent, /过期|secret|private/);
+  assert.deepEqual(notifications, []);
+  assert.deepEqual(getConfig().workshopProxy, proxy);
+});
 function autoTools(form) { return form.querySelector("#settings-auto-ip-tools"); }
 function fixedTools(form) { return form.querySelector("#settings-fixed-ip-tools"); }
 function operator(form) { return form.querySelector("#settings-ip-operator"); }

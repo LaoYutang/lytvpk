@@ -10,23 +10,80 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"vpk-manager/internal/network"
 )
 
 var errRangeMissingStrongETag = errors.New("range response lacks a strong ETag")
 var errChunkResumeProbeNotConfirmed = errors.New("saved chunk download could not be verified")
+var errDownloadProxy = errors.New("下载中断")
 
-func (a *App) probeChunkRange(ctx context.Context, downloadURL, bestIP, validator string, expectedTotal int64, restricted bool) (string, error) {
+// The transport belongs to a single queue reservation. Even a range fallback
+// uses this client, so a settings change cannot split a file across routes.
+type workshopTransferClient struct {
+	*http.Client
+	proxied bool
+}
+
+// A proxy may disconnect after a successful CONNECT and response headers.
+// Only classify network reads here. A write to a full disk must still be
+// reported as a local file error.
+type workshopProxyBody struct {
+	io.ReadCloser
+	ctx context.Context
+}
+
+func (body workshopProxyBody) Read(buf []byte) (int, error) {
+	n, err := body.ReadCloser.Read(buf)
+	if err == nil || err == io.EOF {
+		return n, err
+	}
+	if body.ctx.Err() != nil {
+		return n, body.ctx.Err()
+	}
+	return n, fmt.Errorf("%w，%w", errDownloadProxy, network.WorkshopProxyError(err))
+}
+
+func newWorkshopTransferClient(proxy network.WorkshopProxyConfig, bestIP, downloadURL string, restricted bool) (workshopTransferClient, error) {
 	transport := buildDownloadTransport(bestIP, downloadURL)
-	defer transport.CloseIdleConnections()
-	client := newWorkshopDownloadClient(transport, 0, restricted)
+	if proxy.Enabled {
+		if err := proxy.Apply(transport); err != nil {
+			return workshopTransferClient{}, fmt.Errorf("%w，%w", errDownloadProxy, err)
+		}
+	}
+	return workshopTransferClient{Client: newWorkshopDownloadClient(transport, 0, restricted), proxied: proxy.Enabled}, nil
+}
+
+func (client workshopTransferClient) Do(req *http.Request) (*http.Response, error) {
+	resp, err := client.Client.Do(req)
+	if !client.proxied {
+		return resp, err
+	}
+	if err != nil {
+		if req.Context().Err() != nil {
+			return nil, req.Context().Err()
+		}
+		if errors.Is(err, errMCPWorkshopDownloadURL) {
+			return nil, errMCPWorkshopDownloadURL
+		}
+		// net/http wraps errors with the full (possibly signed) URL.
+		return nil, fmt.Errorf("%w，%w", errDownloadProxy, network.WorkshopProxyError(err))
+	}
+	if resp.StatusCode == http.StatusProxyAuthRequired {
+		resp.Body.Close()
+		return nil, fmt.Errorf("%w，代理要求身份验证（407）", errDownloadProxy)
+	}
+	resp.Body = workshopProxyBody{ReadCloser: resp.Body, ctx: req.Context()}
+	return resp, nil
+}
+
+func (client workshopTransferClient) probeChunkRange(ctx context.Context, downloadURL, validator string, expectedTotal int64) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", downloadURL, nil)
 	if err != nil {
 		return "", err
@@ -66,7 +123,7 @@ func (a *App) probeChunkRange(ctx context.Context, downloadURL, bestIP, validato
 	return newValidator, nil
 }
 
-func (a *App) processChunkedDownload(ctx context.Context, task *DownloadTask, downloadURL string, bestIP string, totalSize int64, workerCount int, tempDir string) (string, error) {
+func (a *App) processChunkedDownload(ctx context.Context, task *DownloadTask, downloadURL string, client workshopTransferClient, totalSize int64, workerCount int, tempDir string) (string, error) {
 	finalPath := filepath.Join(tempDir, task.ID+"_final")
 	taskManager.mu.RLock()
 	state := task.transfer
@@ -84,10 +141,10 @@ func (a *App) processChunkedDownload(ctx context.Context, task *DownloadTask, do
 	if state != nil {
 		validator = state.validator
 	}
-	probedValidator, err := a.probeChunkRange(ctx, downloadURL, bestIP, validator, totalSize, task.policy != "")
+	probedValidator, err := client.probeChunkRange(ctx, downloadURL, validator, totalSize)
 	if err != nil {
 		if state != nil && ctx.Err() == nil {
-			return "", fmt.Errorf("%w: %v", errChunkResumeProbeNotConfirmed, err)
+			return "", fmt.Errorf("%w: %w", errChunkResumeProbeNotConfirmed, err)
 		}
 		return "", err
 	}
@@ -153,9 +210,8 @@ func (a *App) processChunkedDownload(ctx context.Context, task *DownloadTask, do
 	reporterDone := make(chan struct{})
 	go func() { a.progressReporter(bm, task, stopReporter); close(reporterDone) }()
 	var wg sync.WaitGroup
-	for i := range workerCount {
-		wg.Add(1)
-		go func(id int) { defer wg.Done(); a.downloadWorker(id, bm, file, downloadURL, bestIP, task.policy != "") }(i)
+	for range workerCount {
+		wg.Go(func() { a.downloadWorker(bm, file, downloadURL, client) })
 	}
 	wg.Wait()
 	close(stopReporter)
@@ -166,7 +222,10 @@ func (a *App) processChunkedDownload(ctx context.Context, task *DownloadTask, do
 	if err := file.Close(); err != nil {
 		return "", err
 	}
-	if ctx.Err() != nil {
+	fatalErr := bm.HasFatalError()
+	if ctx.Err() != nil || errors.Is(fatalErr, errDownloadProxy) {
+		// A proxy failure stops the workers without cancelling the parent.
+		// Capture even blocks completed after the last progress tick.
 		completed := make([]bool, len(bm.blocks))
 		for i, block := range bm.blocks {
 			completed[i] = block.Status() == blockStatusCompleted
@@ -176,9 +235,11 @@ func (a *App) processChunkedDownload(ctx context.Context, task *DownloadTask, do
 		task.DownloadedSize = bm.completedBytes.Load()
 		task.Progress = int(100 * task.DownloadedSize / totalSize)
 		taskManager.mu.Unlock()
-		return "", ctx.Err()
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 	}
-	if fatalErr := bm.HasFatalError(); fatalErr != nil {
+	if fatalErr != nil {
 		if errors.Is(fatalErr, errRangeNotSupported) {
 			if resetErr := a.restartDownloadFromZero(task, "服务器未接受断点续传，已从头重新下载"); resetErr != nil {
 				return "", resetErr
@@ -206,37 +267,14 @@ func (a *App) processChunkedDownload(ctx context.Context, task *DownloadTask, do
 	return finalPath, nil
 }
 
-// getFileSize gets file size via HEAD request
-func (a *App) getFileSize(ctx context.Context, downloadUrl string, bestIP string, restricted bool) int64 {
-	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		TLSHandshakeTimeout: 10 * time.Second,
-	}
-
-	if bestIP != "" {
-		dialer := &net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}
-		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, _ := net.SplitHostPort(addr)
-			u, parseErr := url.Parse(downloadUrl)
-			if parseErr == nil && u.Hostname() == host {
-				return dialer.DialContext(ctx, network, net.JoinHostPort(bestIP, port))
-			}
-			return dialer.DialContext(ctx, network, addr)
-		}
-	}
-
-	client := newWorkshopDownloadClient(transport, 15*time.Second, restricted)
-
+func (client workshopTransferClient) getFileSize(ctx context.Context, downloadUrl string) (int64, error) {
+	// HEAD is optional. A server may reject it even if GET works.
+	head := *client.Client
+	head.Timeout = 15 * time.Second
+	client.Client = &head
 	req, err := http.NewRequestWithContext(ctx, "HEAD", downloadUrl, nil)
 	if err != nil {
-		return 0
+		return 0, nil
 	}
 
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
@@ -244,29 +282,46 @@ func (a *App) getFileSize(ctx context.Context, downloadUrl string, bestIP string
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		if errors.Is(err, errDownloadProxy) || errors.Is(err, errMCPWorkshopDownloadURL) {
+			return 0, err
+		}
+		return 0, nil
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
-		return resp.ContentLength
+		// net/http uses -1 for an unknown length. Tasks use zero.
+		return max(0, resp.ContentLength), nil
 	}
 
-	return 0
+	return 0, nil
 }
 
 // downloadPreviewImage downloads preview image for the task
-func (a *App) downloadPreviewImage(task *DownloadTask, targetPath string) {
+func (client workshopTransferClient) downloadPreviewImage(task *DownloadTask, targetPath string) {
 	if task.PreviewUrl == "" || (task.policy != "" && !isWorkshopMCPDownloadURL(task.PreviewUrl)) {
 		return
 	}
 
-	client := newWorkshopDownloadClient(nil, 10*time.Second, task.policy != "")
-	resp, err := client.Get(task.PreviewUrl)
+	preview := newWorkshopDownloadClient(nil, 10*time.Second, task.policy != "")
+	if client.proxied {
+		if !network.IsWorkshopImageURL(task.PreviewUrl) {
+			return
+		}
+		preview.Transport = client.Transport
+		preview.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	resp, err := preview.Get(task.PreviewUrl)
 	if err != nil {
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -276,6 +331,9 @@ func (a *App) downloadPreviewImage(task *DownloadTask, targetPath string) {
 	// 根据实际内容格式确定扩展名
 	imgExt := ".jpg"
 	_, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if client.proxied && err != nil {
+		return
+	}
 	if err == nil {
 		switch format {
 		case "png":

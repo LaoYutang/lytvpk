@@ -561,20 +561,20 @@ func fetchWorkshopParseRows[Row any](a *App, operation apiOperation, payload str
 func (a *App) fetchWorkshopParseBatch(operation apiOperation, payload []byte, result any) error {
 	req, err := http.NewRequestWithContext(operation.ctx, http.MethodPost, operation.endpoints.ParseURL, bytes.NewReader(payload))
 	if err != nil {
-		return network.NewAPIRequestError(operation.line, err)
+		return operation.requestError(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "LytVPK")
 	resp, err := operation.clients.parser.Do(req)
 	if err != nil {
-		return network.NewAPIRequestError(operation.line, err)
+		return operation.requestError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return network.NewAPIStatusError(operation.line, resp.StatusCode, resp.Header.Get("Retry-After"))
 	}
 	if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
-		return network.NewAPIRequestError(operation.line, err)
+		return operation.requestError(err)
 	}
 	return nil
 }

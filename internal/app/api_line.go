@@ -15,11 +15,26 @@ import (
 // Changing settings affects later operations; existing clients stay usable.
 type apiOperation struct {
 	line       network.APILine
+	mapLine    network.APILine
 	generation uint64
 	endpoints  network.APIEndpoints
 	clients    *workshopNetworkClients
 	mapClient  *http.Client
 	ctx        context.Context
+}
+
+func (op apiOperation) requestError(err error) error {
+	if op.clients != nil && op.clients.proxied {
+		return network.WorkshopProxyError(err)
+	}
+	return network.NewAPIRequestError(op.line, err)
+}
+
+func (a *App) workshopLineLocked() network.APILine {
+	if a.workshopProxyConfig.Enabled {
+		return network.APILinePrimary
+	}
+	return a.apiLineLocked()
 }
 
 func (op apiOperation) cachePrefix() string {
@@ -79,7 +94,7 @@ func (a *App) SetAPILine(value string) error {
 	var previous *workshopNetworkClients
 	if line != a.apiLineLocked() {
 		previous = a.workshopNetwork
-		a.workshopNetwork = newWorkshopNetworkClientsForLine(a.workshopDNSConfig, line)
+		a.workshopNetwork = nil
 		a.apiGeneration++
 		clearWorkshopAPICache()
 	}
@@ -99,8 +114,10 @@ func (a *App) SetAPILine(value string) error {
 func (a *App) captureAPIOperation() apiOperation {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	line := a.apiLineLocked()
+	line, mapLine := a.workshopLineLocked(), a.apiLineLocked()
 	endpoints := network.EndpointsForAPILine(line)
+	// A map lookup keeps its independently chosen service and IPv4 client.
+	endpoints.MapBaseURL = network.EndpointsForAPILine(mapLine).MapBaseURL
 	if line == network.APILinePrimary {
 		// Existing tests replace the primary workshop base with a local fixture.
 		endpoints.WorkshopBaseURL = primaryWorkshopBaseURL
@@ -120,10 +137,10 @@ func (a *App) captureAPIOperation() apiOperation {
 			return dialer.DialContext(ctx, "tcp4", address)
 		}}
 	}
-	mapClient.Timeout = network.APIRequestTimeout(line, 2*time.Second)
+	mapClient.Timeout = network.APIRequestTimeout(mapLine, 2*time.Second)
 	mapClient.CheckRedirect = stopAPIRedirect
 	return apiOperation{
-		line: line, generation: a.apiGeneration, endpoints: endpoints,
+		line: line, mapLine: mapLine, generation: a.apiGeneration, endpoints: endpoints,
 		clients: a.getWorkshopNetworkClientsLocked(), mapClient: &mapClient, ctx: ctx,
 	}
 }

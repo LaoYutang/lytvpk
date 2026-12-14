@@ -76,15 +76,15 @@ export async function appendPreferredIPSettings(container, {
   const panel = container.querySelector("#settings-panel-network");
   if (!panel) return null;
   activeCard?.dispose();
-  const form = element("form", "setting-card settings-dns-card");
+  const form = element("form", "settings-dns-card");
   form.id = "settings-preferred-ip-form";
   form.noValidate = true;
-  form.append(element("div", "setting-card-title", "网络加速"));
+  form.append(element("div", "setting-row-label settings-network-heading", "图片与下载加速"));
   const error = element("div", "settings-dns-error");
   error.id = "settings-preferred-ip-error";
   error.setAttribute("role", "alert");
   error.hidden = true;
-  panel.append(form);
+  (panel.querySelector("#settings-network-direct") || panel).append(form);
   let disposed = false;
   const isCurrentPage = () => !disposed && form.isConnected && isCurrentRender();
   const revisionAtRead = savedRevision;
@@ -113,6 +113,7 @@ export async function appendPreferredIPSettings(container, {
   const row = element("div", "setting-row");
   const info = element("div", "setting-row-info");
   info.append(element("div", "setting-row-label", "开启优选 IP 加速"), element("div", "setting-row-desc", "加速创意工坊图片与文件下载"));
+  info.append(element("div", "setting-row-desc", "使用优选 IP 后，请关闭游戏加速器，避免冲突导致下载变慢。"));
   const status = element("div", "setting-row-status");
   status.id = "settings-ip-status";
   status.setAttribute("role", "status");
@@ -319,6 +320,7 @@ export async function appendPreferredIPSettings(container, {
     refreshStatus,
   };
   activeCard = controller;
+  form.dispose = controller.dispose;
   const sameSettings = (left, right) => left.enabled === right.enabled && left.fixedIP === right.fixedIP && left.operator === right.operator;
   const applyChange = async (source, disable = false) => {
     if (saving || !isCurrentPage()) return;

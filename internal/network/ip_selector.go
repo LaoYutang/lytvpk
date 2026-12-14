@@ -188,6 +188,7 @@ func GetSteamCDNIPOptionsContext(ctx context.Context) ([]IPOption, error) {
 }
 
 type ipOptionsLoad struct {
+	cancel  context.CancelFunc
 	done    chan struct{}
 	options []IPOption
 	err     error
@@ -209,6 +210,7 @@ type IPSelector struct {
 	selection           *ipSelection
 	selectionGeneration uint64
 	disabled            bool
+	proxyActive         bool
 	fixedIP             string
 	operator            string
 	ipOptions           []IPOption
@@ -225,6 +227,24 @@ type IPSelector struct {
 var GlobalIPSelector = &IPSelector{}
 
 var errManualOnlyIP = errors.New("该 IP 仅供手动选择")
+
+// Pause both candidate loading and probes, retaining the user's choices and
+// the last completed result. A canceled generation cannot repopulate either.
+func (s *IPSelector) SetProxyActive(active bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if active == s.proxyActive {
+		return
+	}
+	s.proxyActive = active
+	if active {
+		s.invalidateSelectionLocked()
+		if load := s.ipOptionsLoad; load != nil {
+			load.cancel()
+			s.invalidateIPOptionsLocked()
+		}
+	}
+}
 
 // SetAPILine keeps existing best/fixed choices and prevents an in-progress
 // selection from saving a result from the previous line.
@@ -321,7 +341,7 @@ func (s *IPSelector) GetFixedIP() string {
 func (s *IPSelector) IsSelecting() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return !s.disabled && s.fixedIP == "" && s.selection != nil
+	return !s.proxyActive && !s.disabled && s.fixedIP == "" && s.selection != nil
 }
 
 func (s *IPSelector) GetCachedSpeed() float64 {
@@ -333,7 +353,7 @@ func (s *IPSelector) GetCachedSpeed() float64 {
 func (s *IPSelector) GetBestIP(_ string) string {
 	for {
 		s.mu.Lock()
-		if s.fixedIP != "" || s.cachedBestIP != "" || s.disabled {
+		if s.proxyActive || s.fixedIP != "" || s.cachedBestIP != "" || s.disabled {
 			ip := s.bestIPLocked()
 			s.mu.Unlock()
 			return ip
@@ -371,6 +391,9 @@ func (s *IPSelector) GetCachedBestIP() string {
 }
 
 func (s *IPSelector) bestIPLocked() string {
+	if s.proxyActive {
+		return ""
+	}
 	if s.fixedIP != "" {
 		return s.fixedIP
 	}
@@ -390,6 +413,9 @@ func (s *IPSelector) setIPOptionsForTest(options []IPOption) {
 func (s *IPSelector) GetCachedBestIPOption() IPOption {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.proxyActive {
+		return IPOption{}
+	}
 	if s.fixedIP != "" {
 		return IPOption{IP: s.fixedIP, Category: s.categoryForIPLocked(s.fixedIP)}
 	}
@@ -423,6 +449,10 @@ func (s *IPSelector) getIPOptionsContext(ctx context.Context, fetcher func(conte
 		return nil, err
 	}
 	s.mu.Lock()
+	if s.proxyActive {
+		s.mu.Unlock()
+		return nil, errors.New("代理模式已暂停优选 IP")
+	}
 	if s.ipOptionsLoaded {
 		options := cloneIPOptions(s.ipOptions)
 		err := s.ipOptionsError
@@ -439,7 +469,9 @@ func (s *IPSelector) getIPOptionsContext(ctx context.Context, fetcher func(conte
 		}
 	}
 	line, generation := normalizeIPPoolAPILine(s.apiLine), s.ipOptionsGeneration
-	load := &ipOptionsLoad{done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	load := &ipOptionsLoad{done: make(chan struct{}), cancel: cancel}
 	s.ipOptionsLoad = load
 	s.mu.Unlock()
 
@@ -517,7 +549,7 @@ func cloneIPOptions(options []IPOption) []IPOption {
 // an automatic result is already cached.
 func (s *IPSelector) RetestBestIP(ctx context.Context, onStart func()) (IPOption, error) {
 	s.mu.Lock()
-	if s.disabled || s.fixedIP != "" {
+	if s.proxyActive || s.disabled || s.fixedIP != "" {
 		s.mu.Unlock()
 		return IPOption{}, errors.New("请开启自动优选 IP 后重试")
 	}

@@ -2,7 +2,7 @@ import { workshopDeps } from "./deps.js";
 import { openWorkshopDetail } from "./detail.js";
 import { openBrowser } from "./list.js";
 import { getCurrentPage } from "../../core/ui-shell.js";
-import { getAPILineSnapshot, isCurrentAPILine, subscribeAPILineChange } from "../../core/api-line.js";
+import { getWorkshopRoute, isCurrentWorkshopRoute, subscribeWorkshopRouteChange, isWorkshopProxyEnabled } from "../../core/workshop-connection.js";
 
 let pendingWorkshopOpen;
 
@@ -11,7 +11,7 @@ function cancelPendingWorkshopOpen() {
   pendingWorkshopOpen = null;
 }
 
-subscribeAPILineChange(cancelPendingWorkshopOpen);
+subscribeWorkshopRouteChange(cancelPendingWorkshopOpen);
 document.addEventListener("app:page-change", (event) => {
   if (event.detail?.page !== "workshop") cancelPendingWorkshopOpen();
 });
@@ -26,9 +26,9 @@ export async function handleProtocolWorkshop(workshopId) {
   cancelPendingWorkshopOpen();
   const controller = new AbortController();
   pendingWorkshopOpen = controller;
-  const line = getAPILineSnapshot();
+  const line = getWorkshopRoute();
   const isCurrentOpen = () => !controller.signal.aborted &&
-    pendingWorkshopOpen === controller && isCurrentAPILine(line) && getCurrentPage() === "workshop";
+    pendingWorkshopOpen === controller && isCurrentWorkshopRoute(line) && getCurrentPage() === "workshop";
 
   const fileDetailModal = document.getElementById("file-detail-modal");
   if (fileDetailModal && !fileDetailModal.classList.contains("hidden")) {
@@ -41,7 +41,7 @@ export async function handleProtocolWorkshop(workshopId) {
   try {
     let isSelecting = false;
     try {
-      isSelecting = await workshopDeps.IsSelectingIP();
+      isSelecting = !isWorkshopProxyEnabled() && await workshopDeps.IsSelectingIP();
     } catch {
       // This optional readiness check must not become a second error surface.
       // The detail view owns the real request and its safe error feedback.

@@ -264,6 +264,8 @@ func workshopMCPDownloadFailure(task *DownloadTask) string {
 		}
 	}
 	switch {
+	case strings.HasPrefix(cause, errDownloadProxy.Error()+"，"):
+		return "工坊下载代理请求失败，请检查代理设置"
 	case strings.HasPrefix(cause, "无法保存下载任务记录:"):
 		return "无法保存下载任务记录"
 	case strings.HasPrefix(cause, "Failed to create temp dir:"):

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -49,8 +48,9 @@ type workshopThumbnailFrame struct {
 }
 
 type workshopThumbnailCacheKey struct {
-	url string
-	ip  string
+	url        string
+	ip         string
+	generation uint64
 }
 
 type workshopThumbnailProxy struct {
@@ -64,6 +64,7 @@ type workshopThumbnailProxy struct {
 	mcpCache *lru.Cache[workshopThumbnailCacheKey, workshopMCPImage]
 
 	mu                 sync.Mutex
+	route              workshopImageRoute
 	preferredIP        string
 	preferredTransport *http.Transport
 }
@@ -117,20 +118,8 @@ func (s *workshopThumbnailProxy) url(port int, source string, preferIP bool) str
 }
 
 func (s *workshopThumbnailProxy) serve(w http.ResponseWriter, r *http.Request) {
-	if len(r.URL.RawQuery) > 4096 {
-		http.NotFound(w, r)
-		return
-	}
-	host, _, hostErr := net.SplitHostPort(r.Host)
-	params, queryErr := url.ParseQuery(r.URL.RawQuery)
-	if hostErr != nil || host != "127.0.0.1" || queryErr != nil || len(params["token"]) != 1 ||
-		subtle.ConstantTimeCompare([]byte(params.Get("token")), []byte(s.token)) != 1 {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	params := s.imageParams(w, r)
+	if params == nil {
 		return
 	}
 	preferred := params["preferred"]
@@ -141,11 +130,9 @@ func (s *workshopThumbnailProxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target.RawQuery = workshopThumbnailCDNQuery
-	var ip string
-	if len(preferred) == 1 && s.selector != nil {
-		ip = s.selector.GetCachedBestIP()
-	}
-	key := workshopThumbnailCacheKey{url: target.String(), ip: ip}
+	route := s.imageRoute()
+	ip := route.preferredIP(s.selector, len(preferred) == 1)
+	key := workshopThumbnailCacheKey{url: target.String(), ip: ip, generation: route.generation}
 	// Include time spent waiting for a request slot in the total budget.
 	ctx, cancel := context.WithTimeout(r.Context(), workshopThumbnailFetchTimeout+workshopThumbnailFrameTimeout)
 	defer cancel()
@@ -163,7 +150,7 @@ func (s *workshopThumbnailProxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := s.fetch(ctx, target, ip)
+	resp, err := s.fetch(ctx, target, route, ip, workshopThumbnailFetchTimeout)
 	if err == nil {
 		var mime string
 		var data []byte
@@ -191,9 +178,52 @@ func writeWorkshopThumbnail(w http.ResponseWriter, mime string, data []byte) {
 	_, _ = w.Write(data)
 }
 
-func (s *workshopThumbnailProxy) fetch(ctx context.Context, target *url.URL, ip string) (*http.Response, error) {
+// A request retains one immutable route, even across a settings change.
+type workshopImageRoute struct {
+	generation uint64
+	transport  *http.Transport
+	err        error
+}
+
+func (s *ImageProxyServer) SetWorkshopProxyConfig(config WorkshopProxyConfig) {
+	var next workshopImageRoute
+	if config.Enabled {
+		next.transport = http.DefaultTransport.(*http.Transport).Clone()
+		next.err = config.Apply(next.transport)
+	}
+	t := s.thumbnails
+	t.mu.Lock()
+	old := t.route
+	next.generation = old.generation + 1
+	t.route = next
+	t.mu.Unlock()
+	if old.transport != nil {
+		old.transport.CloseIdleConnections()
+	}
+}
+
+func (s *workshopThumbnailProxy) imageRoute() workshopImageRoute {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.route
+}
+
+func (route workshopImageRoute) preferredIP(selector *IPSelector, preferIP bool) string {
+	if preferIP && route.transport == nil && selector != nil {
+		return selector.GetCachedBestIP()
+	}
+	return ""
+}
+
+func (s *workshopThumbnailProxy) fetch(ctx context.Context, target *url.URL, route workshopImageRoute, ip string, timeout time.Duration) (*http.Response, error) {
+	if route.err != nil {
+		return nil, route.err
+	}
 	client := *s.client
-	if ip != "" && client.Transport == nil {
+	client.Timeout = timeout
+	if route.transport != nil {
+		client.Transport = route.transport
+	} else if ip != "" && client.Transport == nil {
 		client.Transport = s.transportForPreferredIP(ip)
 	}
 	return requestWorkshopThumbnail(ctx, target, client)

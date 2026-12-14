@@ -1,6 +1,6 @@
 import { workshopDeps } from "./deps.js";
 import { appendInstalledBadge, subscribeWorkshopInstallationChange } from "./installed.js";
-import { getAPILineSnapshot, isCurrentAPILine, subscribeAPILineChange } from "../../core/api-line.js";
+import { getWorkshopRoute, isCurrentWorkshopRoute, subscribeWorkshopRouteChange, isWorkshopProxyEnabled, workshopImageURL } from "../../core/workshop-connection.js";
 import { openWorkshopDetail, resetWorkshopDetailView } from "./detail.js";
 import { createWorkshopRequestError } from "./request-error.js";
 import { setupWorkshopIdJump } from "./id-jump.js";
@@ -29,7 +29,7 @@ let ipSelectionTimer;
 let searchDebounceTimer;
 let virtualGrid;
 
-subscribeAPILineChange(() => {
+subscribeWorkshopRouteChange(() => {
   listRequestSequence++;
   clearInterval(ipSelectionTimer);
   clearTimeout(searchDebounceTimer);
@@ -181,10 +181,10 @@ export function openBrowser(options = {}) {
 export async function loadWorkshopList() {
   if (browserState.loading) return;
   updateWorkshopSortSelection();
-  const line = getAPILineSnapshot();
+  const line = getWorkshopRoute();
   const page = browserState.page;
   const sequence = ++listRequestSequence;
-  const isCurrentRequest = () => isCurrentAPILine(line) && sequence === listRequestSequence;
+  const isCurrentRequest = () => isCurrentWorkshopRoute(line) && sequence === listRequestSequence;
   clearInterval(ipSelectionTimer);
   browserState.loading = true;
   const loadingEl = document.getElementById("browser-loading");
@@ -192,7 +192,7 @@ export async function loadWorkshopList() {
 
   let isSelecting;
   try {
-    isSelecting = await workshopDeps.IsSelectingIP();
+    isSelecting = !isWorkshopProxyEnabled() && await workshopDeps.IsSelectingIP();
   } catch (error) {
     if (isCurrentRequest()) {
       browserState.loading = false;
@@ -224,7 +224,7 @@ export async function loadWorkshopList() {
       if (!isCurrentRequest()) return;
       let stillSelecting;
       try {
-        stillSelecting = await workshopDeps.IsSelectingIP();
+        stillSelecting = !isWorkshopProxyEnabled() && await workshopDeps.IsSelectingIP();
       } catch (error) {
         if (isCurrentRequest()) {
           clearInterval(ipSelectionTimer);
@@ -314,7 +314,7 @@ function createWorkshopCard(item, measureOnly = false) {
   const card = document.createElement("div");
   card.className = `workshop-card${isCollection ? " collection" : ""}`;
   const limited = item.thumbnail_limited === true;
-  const previewURL = limited ? item.thumbnail_url : item.preview_url || "assets/images/no-preview.png";
+  const previewURL = workshopImageURL(limited ? item.thumbnail_url : item.preview_url);
   const preview = measureOnly ? "" : `
             <div class="skeleton-image-placeholder">
                 <svg class="icon-svg" style="width: 32px; height: 32px; opacity: 0.5;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -428,9 +428,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     browserSearch.addEventListener("input", () => {
       clearTimeout(searchDebounceTimer);
-      const line = getAPILineSnapshot();
+      const line = getWorkshopRoute();
       searchDebounceTimer = setTimeout(() => {
-        if (isCurrentAPILine(line)) performBrowserSearch();
+        if (isCurrentWorkshopRoute(line)) performBrowserSearch();
       }, 800);
     });
   }

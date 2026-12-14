@@ -63,23 +63,27 @@ func (config WorkshopDNSConfig) server() string {
 }
 
 type workshopNetworkClients struct {
+	proxied   bool
 	transport *http.Transport
 	browser   *resty.Client
 	parser    *http.Client
 }
 
-func newWorkshopNetworkClients(config WorkshopDNSConfig) *workshopNetworkClients {
-	return newWorkshopNetworkClientsForLine(config, network.APILinePrimary)
-}
-
-func newWorkshopNetworkClientsForLine(config WorkshopDNSConfig, line network.APILine) *workshopNetworkClients {
+func buildWorkshopClients(config WorkshopDNSConfig, line network.APILine, proxy network.WorkshopProxyConfig) *workshopNetworkClients {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	transport.DialContext = network.NewWorkshopDialer(config.server()).DialContext
+	if proxy.Enabled {
+		// Apply installs a rejecting proxy callback even for invalid saved settings.
+		_ = proxy.Apply(transport)
+		line = network.APILinePrimary
+	} else {
+		transport.Proxy = nil
+		transport.DialContext = network.NewWorkshopDialer(config.server()).DialContext
+	}
 	timeout := network.APIRequestTimeout(line, 30*time.Second)
 	browser := resty.New().SetTimeout(timeout).SetRetryCount(0).SetTransport(transport)
 	browser.GetClient().CheckRedirect = stopAPIRedirect
 	return &workshopNetworkClients{
+		proxied:   proxy.Enabled,
 		transport: transport,
 		browser:   browser,
 		parser:    &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: stopAPIRedirect},
@@ -94,7 +98,7 @@ func (a *App) getWorkshopNetworkClients() *workshopNetworkClients {
 
 func (a *App) getWorkshopNetworkClientsLocked() *workshopNetworkClients {
 	if a.workshopNetwork == nil {
-		a.workshopNetwork = newWorkshopNetworkClientsForLine(a.workshopDNSConfig, a.apiLineLocked())
+		a.workshopNetwork = buildWorkshopClients(a.workshopDNSConfig, a.workshopLineLocked(), a.workshopProxyConfig)
 	}
 	return a.workshopNetwork
 }
@@ -120,7 +124,7 @@ func (a *App) SetWorkshopDNSConfig(config WorkshopDNSConfig) error {
 	}
 	a.configWriteMu.Lock()
 	a.mu.Lock()
-	clients := newWorkshopNetworkClientsForLine(config, a.apiLineLocked())
+	clients := buildWorkshopClients(config, a.workshopLineLocked(), a.workshopProxyConfig)
 	snapshot := a.snapshotConfigLocked()
 	snapshot.WorkshopDNS = &config
 	if err := a.writeConfigFileLocked(snapshot); err != nil {

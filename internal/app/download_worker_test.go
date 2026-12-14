@@ -62,7 +62,7 @@ func TestDownloadBlockRangeAndEOF(t *testing.T) {
 			})}
 			bm := NewBlockManager(10, 1, 4)
 			defer bm.cancel()
-			err = (&App{}).downloadBlock(context.Background(), &Block{StartByte: 2, EndByte: 5}, file, client, "http://download.invalid/fixture", bm)
+			err = (&App{}).downloadBlock(context.Background(), &Block{StartByte: 2, EndByte: 5}, file, workshopTransferClient{Client: client}, "http://download.invalid/fixture", bm)
 			if (err != nil) != test.wantErr {
 				t.Fatalf("error=%v", err)
 			}
@@ -113,7 +113,7 @@ func TestDownloadWorkerRetriesPartialBlock(t *testing.T) {
 	defer file.Close()
 	bm := NewBlockManager(4, 1, 4)
 	defer bm.cancel()
-	(&App{}).downloadWorker(0, bm, file, server.URL, "", false)
+	(&App{}).downloadWorker(bm, file, server.URL, workshopTransferClient{Client: server.Client()})
 	if calls.Load() != 2 || bm.blocks[0].Status() != blockStatusCompleted || bm.HasFatalError() != nil {
 		t.Fatalf("calls=%d status=%d error=%v", calls.Load(), bm.blocks[0].Status(), bm.HasFatalError())
 	}
@@ -137,7 +137,7 @@ func TestDownloadBlockCancellation(t *testing.T) {
 	bm := NewBlockManager(4, 1, 4)
 	defer bm.cancel()
 	client := &http.Client{Transport: workshopRoundTripFunc(func(r *http.Request) (*http.Response, error) { return nil, r.Context().Err() })}
-	err = (&App{}).downloadBlock(ctx, &Block{StartByte: 0, EndByte: 3}, file, client, "http://download.invalid/fixture", bm)
+	err = (&App{}).downloadBlock(ctx, &Block{StartByte: 0, EndByte: 3}, file, workshopTransferClient{Client: client}, "http://download.invalid/fixture", bm)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error=%v", err)
 	}

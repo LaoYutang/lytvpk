@@ -68,6 +68,7 @@ export async function appendWorkshopDNSSettings(container, {
       const error = element("div", "setting-card settings-dns-error", "读取工坊 DNS 设置失败，请重新打开设置。");
       error.setAttribute("role", "alert");
       panel.append(error);
+      return error;
     }
     return;
   }
@@ -225,4 +226,5 @@ export async function appendWorkshopDNSSettings(container, {
     return persistSelection(selectedMode() === "custom" ? "text" : "radio", true);
   });
   syncCustomTools();
+  return form;
 }

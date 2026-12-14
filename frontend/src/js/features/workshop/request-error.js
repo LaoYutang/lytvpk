@@ -1,8 +1,9 @@
-import { getAPILineErrorInfo, getAPILineSnapshot, isCurrentAPILine, subscribeAPILineChange } from "../../core/api-line.js";
+import { getAPILineErrorInfo } from "../../core/api-line.js";
+import { getWorkshopRoute, isCurrentWorkshopRoute, subscribeWorkshopRouteChange, isWorkshopProxyEnabled } from "../../core/workshop-connection.js";
 
 let errorSequence = 0;
 let activeNotice;
-subscribeAPILineChange(() => {
+subscribeWorkshopRouteChange(() => {
   activeNotice?.remove();
   activeNotice = null;
 });
@@ -49,8 +50,10 @@ export function createWorkshopRequestError({
   onDismiss,
 } = {}) {
   const info = getAPILineErrorInfo(error, fallback);
-  const snapshot = getAPILineSnapshot();
-  const lineLabel = info.line || ((line || snapshot.line) === "backup" ? "备用线路" : "主线路");
+  const snapshot = getWorkshopRoute();
+  const viaProxy = isWorkshopProxyEnabled();
+  const lineLabel = viaProxy ? "主线路 · 代理模式" : info.line || ((line || snapshot.line) === "backup" ? "备用线路" : "主线路");
+  if (viaProxy) retryHint = "请在网络设置中测试代理连接后重试。代理模式不会切换到备用线路或直连。";
   const id = `workshop-request-error-${++errorSequence}`;
   const card = element("section", `workshop-request-error error-state${compact ? " workshop-request-error--compact" : ""}`);
   card.setAttribute("role", "alert");
@@ -101,16 +104,16 @@ export function createWorkshopRequestError({
   const actions = element("div", "workshop-request-error__actions");
   if (onRetry && info.kind !== "canceled") {
     actions.appendChild(button(retryLabel, "btn btn-primary workshop-request-error__retry", () => {
-      if (isCurrentAPILine(snapshot)) onRetry();
+      if (isCurrentWorkshopRoute(snapshot)) onRetry();
     }));
   }
   if (onSettings && canSuggestLine) {
-    actions.appendChild(button("线路设置", "btn btn-outline workshop-request-error__settings", () => {
-      if (isCurrentAPILine(snapshot)) onSettings();
+    actions.appendChild(button(viaProxy ? "代理设置" : "线路设置", "btn btn-outline workshop-request-error__settings", () => {
+      if (isCurrentWorkshopRoute(snapshot)) onSettings();
     }));
   }
   if (onBack) actions.appendChild(button(backLabel, "btn btn-outline workshop-request-error__back", () => {
-    if (isCurrentAPILine(snapshot)) onBack();
+    if (isCurrentWorkshopRoute(snapshot)) onBack();
   }));
   if (actions.childNodes.length) card.appendChild(actions);
   return card;

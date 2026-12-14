@@ -1,9 +1,15 @@
 import { escapeHtml } from "./utils.js";
+import { subscribeWorkshopProxyChange, workshopImageURL } from "../../core/workshop-connection.js";
 
 let workshopPreviewImages = [];
 let workshopPreviewIndex = 0;
 let previewExitAnimations = null;
 let previewWheelGesture = null;
+
+subscribeWorkshopProxyChange(() => {
+  setWorkshopPreviewImages([]);
+  document.getElementById("full-image")?.removeAttribute("src");
+});
 
 const WHEEL_STEP_PX = 16;
 const WHEEL_REPEAT_DISTANCE_PX = 48;
@@ -13,13 +19,13 @@ const WHEEL_REPEAT_MS = 200;
 
 export function getWorkshopPreviewImages(detail) {
   let images = detail.previews || [];
-  images = images.map((p) => p.preview_url || p).filter(Boolean);
+  images = images.map((p) => typeof p === "string" ? p : p?.preview_url).filter(Boolean);
 
   if (detail.preview_url) {
     images.unshift(detail.preview_url);
   }
 
-  return [...new Set(images)];
+  return [...new Set(images.map(workshopImageURL).filter(Boolean))];
 }
 
 export function setWorkshopPreviewImages(images) {
