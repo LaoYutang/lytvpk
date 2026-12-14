@@ -83,7 +83,6 @@ export function createServerItem(server, index, icons) {
     button.title = title;
     button.setAttribute("aria-label", title);
     button.dataset.address = server.address;
-    button.dataset.index = index;
     button.appendChild(icon(icons, iconName));
     actions.appendChild(button);
   }

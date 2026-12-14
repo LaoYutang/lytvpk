@@ -2,8 +2,6 @@ import { getAPILineSnapshot, isCurrentAPILine } from "../../core/api-line.js";
 import {
   configureFormModal,
   openServerFormModal,
-  closeServerFormModal,
-  saveServerForm,
   setupFormModalListeners as setupFormListeners,
 } from "./form-modal.js";
 import {
@@ -19,10 +17,21 @@ import { normalizePanelUrl } from "./panel-url.js";
 import { normalizeServerAddress } from "./address.js";
 import { createServerItem, createEmptyServerItem, renderServerQueryState } from "./server-item.js";
 import { configureServerViewMode, getServerDisplayMode } from "./view-mode.js";
+import { serverKey } from "./server-key.js";
+import { setupServerSortMenu } from "./sort-menu.js";
+import {
+  setServerSort,
+  resetServerOrder,
+  finishServerRefresh,
+  flushServerOrder,
+  setupServerOrderListeners,
+} from "./server-sort.js";
 import {
   configureDirectConnect,
   setupDirectConnectListeners,
 } from "./direct-connect.js";
+
+export { setServerSort };
 
 let showError;
 let showNotification;
@@ -102,7 +111,6 @@ export function configureServers(deps) {
     initServerStorage,
     renderServers,
     renderLaunchServerMenu,
-    fetchServerInfo,
   });
 
   configureDirectConnect({
@@ -477,19 +485,24 @@ export async function resolveMapName(mapCode) {
   return mapCode;
 }
 
-const serverInfoRequests = new WeakMap();
+let serverRows = [];
+const serverInfoRequests = new Map();
 
-export async function fetchServerInfo(address, index) {
-  const item = Array.from(document.querySelectorAll("li.server-item"))
-    .find((entry) => entry.dataset.address === address);
-  if (!item) return;
+export async function fetchServerInfo(address, key) {
+  const row = serverRows.find((entry) =>
+    key ? entry.key === key : entry.address === address
+  );
+  if (row) await queryServerRow(row);
+}
 
+async function queryServerRow(row) {
+  const { item, address } = row;
   const request = {};
   serverInfoRequests.set(item, request);
-  renderServerQueryState(item, { status: "loading" }, SERVER_ICONS);
   const isCurrentRequest = () => item.isConnected && serverInfoRequests.get(item) === request;
 
   try {
+    renderServerQueryState(item, { status: "loading" }, SERVER_ICONS);
     const info = await FetchServerInfo(address);
     if (!isCurrentRequest()) return;
     if (!info || !Number.isInteger(info.players) || info.players < 0 ||
@@ -497,12 +510,20 @@ export async function fetchServerInfo(address, index) {
       throw new Error("服务器人数信息无效");
     }
     item.dataset.serverQueryName = String(info.name || "");
+    row.nextPlayers = info.players;
     renderServerQueryState(item, { status: "success", info }, SERVER_ICONS, resolveMapName);
     applyServerSearch();
   } catch (err) {
-    console.error("获取服务器信息失败:", err);
     if (isCurrentRequest()) {
+      console.error("获取服务器信息失败:", err);
+      row.nextPlayers = -1;
       renderServerQueryState(item, { status: "error" }, SERVER_ICONS);
+    }
+  } finally {
+    // 同一条目的新请求取代旧请求，迟到的结果不能结束当前轮次。
+    if (serverInfoRequests.get(item) === request) {
+      serverInfoRequests.delete(item);
+      if (serverInfoRequests.size === 0) finishServerRefresh();
     }
   }
 }
@@ -581,21 +602,31 @@ export function applyServerSearch() {
 export function renderServers() {
   const servers = getServers();
   const list = document.getElementById("server-list");
+  serverInfoRequests.clear();
   list.replaceChildren();
-  applyServerDisplayMode();
   document.getElementById("global-dropdown")?.classList.add("hidden");
 
+  serverRows = servers.map((server, index) => {
+    const item = createServerListItem(server, index);
+    list.appendChild(item);
+    return {
+      item,
+      key: serverKey(server),
+      address: server.address,
+      name: server.name,
+      // 查询失败和未知都排在确认在线的 0 人之后。
+      players: -1,
+      nextPlayers: -1,
+    };
+  });
+  resetServerOrder(serverRows);
+  applyServerDisplayMode();
   if (servers.length === 0) {
     list.appendChild(createEmptyServerItem(SERVER_ICONS));
     applyServerSearch();
     return;
   }
 
-  servers.forEach((server, index) => {
-    const li = createServerListItem(server, index);
-    list.appendChild(li);
-    fetchServerInfo(server.address, index);
-  });
   const empty = document.createElement("li");
   empty.id = "server-search-empty";
   empty.className = "server-empty-state hidden";
@@ -607,20 +638,18 @@ export function renderServers() {
   description.textContent = "试试其他名称，或清空搜索。";
   empty.append(title, description);
   list.appendChild(empty);
-  applyServerDisplayMode();
   applyServerSearch();
+  return Promise.allSettled(serverRows.map(queryServerRow));
 }
 
 function createServerListItem(server, index) {
   const li = createServerItem(server, index, SERVER_ICONS);
-  const currentIndex = () => getServers().findIndex((entry) =>
-    server.id ? entry.id === server.id : entry.address === server.address
-  );
+  const key = serverKey(server);
+  const currentServer = () => getServers().find((entry) => serverKey(entry) === key);
 
   const openDetails = (e) => {
     if (e.target.closest("button")) return;
-    const index = currentIndex();
-    if (index >= 0) openServerDetailsModal(index);
+    openServerDetailsModal(key);
   };
   li.addEventListener("click", (e) => {
     if (getServerDisplayMode() === "card") openDetails(e);
@@ -637,17 +666,18 @@ function createServerListItem(server, index) {
 
   const connectBtn = li.querySelector(".connect-server-btn");
   if (connectBtn) {
-    connectBtn.addEventListener("click", (e) => {
-      const target = e.target.closest(".connect-server-btn");
-      const address = target.dataset.address;
-      connectServer(address);
+    connectBtn.addEventListener("click", () => {
+      const current = currentServer();
+      if (current) connectServer(current.address);
     });
   }
 
   li.querySelector(".copy-server-address-btn").addEventListener("click", async (event) => {
     event.stopPropagation();
     try {
-      await ClipboardSetText(server.address);
+      const current = currentServer();
+      if (!current) return;
+      await ClipboardSetText(current.address);
       showNotification("服务器地址已复制", "success");
     } catch (error) {
       showError("复制服务器地址失败: " + error);
@@ -655,8 +685,7 @@ function createServerListItem(server, index) {
   });
   li.querySelector(".server-panel-link")?.addEventListener("click", (event) => {
     event.stopPropagation();
-    const index = currentIndex();
-    if (index >= 0) openServerDetailsModal(index);
+    openServerDetailsModal(key);
   });
 
   const refreshBtn = li.querySelector(".refresh-server-btn");
@@ -667,10 +696,7 @@ function createServerListItem(server, index) {
       if (icon) icon.classList.add("spinning");
       target.disabled = true;
 
-      const address = target.dataset.address;
-      const idx = target.dataset.index;
-
-      fetchServerInfo(address, idx).finally(() => {
+      fetchServerInfo(server.address, key).finally(() => {
         if (icon) icon.classList.remove("spinning");
         target.disabled = false;
       });
@@ -681,16 +707,15 @@ function createServerListItem(server, index) {
   if (moreBtn) {
     moreBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const index = currentIndex();
-      if (index < 0) return;
-      const idx = String(index);
+      if (!currentServer()) return;
       const dropdown = document.getElementById("global-dropdown");
 
       if (
         !dropdown.classList.contains("hidden") &&
-        dropdown.dataset.index === idx
+        dropdown.dataset.serverKey === key
       ) {
         dropdown.classList.add("hidden");
+        flushServerOrder();
         return;
       }
 
@@ -698,7 +723,7 @@ function createServerListItem(server, index) {
       dropdown.style.top = `${rect.bottom + 5}px`;
       dropdown.style.left = `${rect.right - 100}px`;
 
-      dropdown.dataset.index = idx;
+      dropdown.dataset.serverKey = key;
       dropdown.classList.remove("hidden");
     });
   }
@@ -707,8 +732,6 @@ function createServerListItem(server, index) {
 }
 
 export function refreshAllServers() {
-  const servers = getServers();
-
   const btn = document.getElementById("refresh-all-servers-btn");
   if (btn) {
     const icon = btn.querySelector(".icon-svg");
@@ -716,11 +739,7 @@ export function refreshAllServers() {
     btn.disabled = true;
   }
 
-  const promises = servers.map((server, index) =>
-    fetchServerInfo(server.address, index)
-  );
-
-  Promise.allSettled(promises).finally(() => {
+  return Promise.allSettled(serverRows.map(queryServerRow)).finally(() => {
     if (btn) {
       const icon = btn.querySelector(".icon-svg");
       if (icon) icon.classList.remove("spinning");
@@ -729,27 +748,14 @@ export function refreshAllServers() {
   });
 }
 
-function addServer() {
-  openServerFormModal(-1);
-}
-
-function deleteServer(index) {
-  const servers = getServers();
-  const server = servers[index];
-
-  if (!server) {
-    showError("无法找到要删除的服务器");
-    return;
-  }
-
+function deleteServer(server) {
+  const key = serverKey(server);
   showConfirmModal(
     "删除服务器",
     `确定要删除服务器 "${server.name}" 吗？`,
     async () => {
       const currentServers = getServers();
-      const idx = currentServers.findIndex((entry) =>
-        server.id ? entry.id === server.id : entry.address === server.address
-      );
+      const idx = currentServers.findIndex((entry) => serverKey(entry) === key);
       if (idx < 0) {
         showError("删除失败：服务器已不存在");
         return false;
@@ -944,11 +950,14 @@ export function setupServerModalListeners() {
   setupDetailsListeners();
   setupPanelListeners();
   setupDirectConnectListeners();
+  setupServerOrderListeners();
+  setupServerSortMenu(setServerSort, flushServerOrder);
 
   const search = document.getElementById("server-search-input");
   const searchServers = () => {
     document.getElementById("global-dropdown")?.classList.add("hidden");
     applyServerSearch();
+    flushServerOrder();
   };
   search?.addEventListener("input", searchServers);
   search?.addEventListener("search", searchServers);
@@ -984,45 +993,43 @@ export function setupServerModalListeners() {
     reader.readAsText(file);
   });
 
-  // 全局删除按钮
-  document
-    .getElementById("global-delete-server-btn")
-    .addEventListener("click", () => {
-      const dropdown = document.getElementById("global-dropdown");
-      const index = parseInt(dropdown.dataset.index);
-      if (!isNaN(index)) {
-        deleteServer(index);
-        dropdown.classList.add("hidden");
-      }
-    });
+  setupServerActionMenu();
 
-  // 刷新所有按钮
-  const refreshAllBtn = document.getElementById("refresh-all-servers-btn");
-  if (refreshAllBtn) {
-    refreshAllBtn.addEventListener("click", refreshAllServers);
+  document.getElementById("refresh-all-servers-btn")?.addEventListener("click", refreshAllServers);
+  window.addEventListener("click", (event) => {
+    if (event.target === document.getElementById("server-modal")) closeServerModal();
+  });
+}
+
+export function setupServerActionMenu() {
+  // 菜单展开后可能发生刷新或收藏变动，执行时重新按标识找回目标。
+  const dropdown = document.getElementById("global-dropdown");
+  const closeDropdown = () => {
+    dropdown.classList.add("hidden");
+    flushServerOrder();
+  };
+  for (const [action, run] of [
+    ["edit", openServerFormModal],
+    ["delete", deleteServer],
+    ["details", (server) => openServerDetailsModal(serverKey(server))],
+  ]) {
+    document.getElementById(`global-${action}-server-btn`).addEventListener("click", () => {
+      const server = getServers().find((entry) => serverKey(entry) === dropdown.dataset.serverKey);
+      closeDropdown();
+      if (server) run(server);
+      else showError("服务器已不存在");
+    });
   }
 
-  // 点击模态框外部关闭
   window.addEventListener("click", (event) => {
-    const modal = document.getElementById("server-modal");
-    if (event.target === modal) {
-      closeServerModal();
-    }
-
     if (
       !event.target.closest(".server-more-btn") &&
       !event.target.closest("#global-dropdown")
     ) {
-      document.getElementById("global-dropdown").classList.add("hidden");
+      closeDropdown();
     }
   });
 
   // 滚动时关闭下拉菜单
-  window.addEventListener(
-    "scroll",
-    () => {
-      document.getElementById("global-dropdown").classList.add("hidden");
-    },
-    true
-  );
+  window.addEventListener("scroll", closeDropdown, true);
 }
