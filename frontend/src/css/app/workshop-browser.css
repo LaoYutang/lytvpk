@@ -668,6 +668,7 @@ html.dark-mode .workshop-type-toggle-btn.active {
   color: var(--danger);
 }
 
+.empty-tasks,
 .watch-later-empty {
   flex: 1;
   display: flex;
@@ -680,6 +681,7 @@ html.dark-mode .workshop-type-toggle-btn.active {
   text-align: center;
 }
 
+.empty-tasks-icon,
 .watch-later-empty-icon {
   width: 56px;
   height: 56px;
@@ -691,6 +693,7 @@ html.dark-mode .workshop-type-toggle-btn.active {
   color: var(--primary);
 }
 
+.empty-tasks-icon svg,
 .watch-later-empty-icon svg {
   width: 28px;
   height: 28px;
@@ -698,6 +701,7 @@ html.dark-mode .workshop-type-toggle-btn.active {
   stroke-width: 2;
 }
 
+.empty-tasks p,
 .watch-later-empty p {
   margin: 0;
   font-size: 0.9rem;
@@ -1715,6 +1719,7 @@ html.dark-mode .watch-later-detail-btn.active {
   color: var(--primary-light);
 }
 
+html.dark-mode .empty-tasks-icon,
 html.dark-mode .watch-later-empty-icon {
   background: rgba(79, 70, 229, 0.16);
   color: var(--primary-light);

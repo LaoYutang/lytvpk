@@ -92,7 +92,11 @@ function renderTaskList() {
   }
   if (tasks.length === 0) {
     const empty = createNode("div", "empty-tasks");
-    empty.textContent = "暂无下载任务";
+    const icon = createNode("div", "empty-tasks-icon");
+    icon.appendChild(createTaskIcon("download"));
+    const label = createNode("p");
+    label.textContent = "暂无下载任务";
+    empty.append(icon, label);
     container.appendChild(empty);
   }
   animateMovedTasks(oldPositions);
