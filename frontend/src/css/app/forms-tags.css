@@ -43,9 +43,7 @@
 }
 
 .empty-tasks {
-  text-align: center;
-  color: #888;
-  padding: 20px;
+  min-height: 100%;
 }
 
 .mode-toggle-group {

@@ -143,6 +143,34 @@ test.after(() => {
 
 const task = (id, extra = {}) => ({ id, title: `Mod ${id}`, filename: `${id}.vpk`, status: "pending", progress: 0, ...extra });
 
+test("the empty queue shows one download icon above its label only while there are no tasks", async () => {
+  function assertEmptyQueue() {
+    assert.equal(container.children.length, 1);
+    const empty = container.firstElementChild;
+    assert.ok(empty.classList.contains("empty-tasks"));
+    const [icon, label] = empty.children;
+    const svg = icon.firstElementChild;
+    assert.equal(svg.tagName, "svg");
+    assert.equal(svg["aria-hidden"], "true");
+    assert.equal(svg.firstElementChild.tagName, "path");
+    assert.equal(label.textContent, "暂无下载任务");
+  }
+
+  assertEmptyQueue();
+  updateTaskInList(task("queued"));
+  flushFrames();
+  assert.equal(container.querySelector(".empty-tasks"), null);
+  assert.equal(container.firstElementChild.id, "task-queued");
+
+  snapshot = [task("queued", { status: "completed" })];
+  await refreshTaskList();
+  assert.equal(container.querySelector(".empty-tasks"), null);
+  snapshot = [];
+  await refreshTaskList();
+  await refreshTaskList();
+  assertEmptyQueue();
+});
+
 test("task totals include every status and only decrease when records are cleared", async () => {
   snapshot = ["pending", "selecting_ip", "downloading", "completed", "failed", "cancelled", "paused"]
     .map((status, index) => task(`count-${index}`, { status }));
