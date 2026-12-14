@@ -1201,22 +1201,23 @@
           <div class="modal-body">
             <div class="server-toolbar server-toolbar-compact">
               <div class="server-toolbar-group">
-                <button id="open-add-server-modal-btn" class="btn btn-primary">
-                  <svg
-                    class="icon-svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M5 12h14"></path>
-                    <path d="M12 5v14"></path>
-                  </svg>
-                  添加服务器
-                </button>
+                <div id="server-add-group" role="group" aria-label="添加服务器">
+                  <button id="open-add-server-modal-btn" type="button" class="btn btn-primary">
+                    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                      <path d="M5 12h14M12 5v14"></path>
+                    </svg>
+                    添加服务器
+                  </button>
+                  <button id="server-add-toggle" type="button" class="btn btn-primary" aria-label="更多添加方式"
+                    aria-haspopup="menu" aria-expanded="false" aria-controls="server-add-menu">
+                    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m6 9 6 6 6-6"></path>
+                    </svg>
+                  </button>
+                  <div id="server-add-menu" class="fixed-dropdown hidden" role="menu" aria-label="更多添加方式">
+                    <button id="open-server-batch-btn" class="dropdown-item" type="button" role="menuitem" tabindex="-1">批量添加</button>
+                  </div>
+                </div>
                 <button
                   id="open-direct-connect-modal-btn"
                   class="btn btn-secondary"
@@ -1738,6 +1739,25 @@
           </div>
         </div>
       </div>
+
+      <dialog id="server-batch-modal" aria-labelledby="server-batch-title">
+        <header class="server-batch-header">
+          <h2 id="server-batch-title" class="server-form-title">批量添加服务器</h2>
+          <button id="server-batch-close" class="close-btn" type="button" aria-label="关闭批量添加"></button>
+        </header>
+        <div class="server-batch-body">
+          <label for="server-batch-input">每行一个地址，可在地址后用逗号加上名称。默认端口为 27015。</label>
+          <textarea id="server-batch-input" class="form-input" autofocus spellcheck="false" autocomplete="off"
+            aria-describedby="server-batch-hint server-batch-feedback"
+            placeholder="192.0.2.10:27017,北港合作服&#10;example.net&#10;[2001:db8::1]:27016，测试服"></textarea>
+          <p id="server-batch-hint">未命名的服务器将按「服务器1」「服务器2」依次命名。重复地址会跳过。</p>
+          <div id="server-batch-feedback" role="alert"></div>
+        </div>
+        <footer class="server-form-footer">
+          <button id="server-batch-cancel" class="btn btn-secondary" type="button">取消</button>
+          <button id="server-batch-save" class="btn btn-primary" type="button">添加</button>
+        </footer>
+      </dialog>
 
       <div id="server-form-modal" class="modal hidden z-1060">
         <div class="modal-content server-form-modal-content">
