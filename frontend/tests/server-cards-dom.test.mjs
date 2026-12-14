@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { switchAppPage } from "../src/js/core/ui-shell.js";
 import {
   applyServerDisplayMode,
   applyServerSearch,
@@ -11,6 +12,7 @@ import {
   renderServers,
   setServerSort,
   setupServerActionMenu,
+  setupServerModalListeners,
 } from "../src/js/features/servers/servers.js";
 import { setupFormModalListeners } from "../src/js/features/servers/form-modal.js";
 
@@ -72,6 +74,9 @@ class Element {
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   addEventListener(name, callback) { this.listeners.set(name, callback); }
   matches(selector) {
+    if (selector.includes(", ")) return selector.split(", ").some((part) => this.matches(part));
+    if (selector === ".modal:not(.hidden)") return this.matches(".modal") && !this.matches(".hidden");
+    if (selector === "dialog[open]") return this.tagName === "dialog" && this.open;
     if (selector === "[data-server-view-mode]") return "serverViewMode" in this.dataset;
     if (selector.startsWith("#")) return this.id === selector.slice(1);
     const [tag, ...classes] = selector.split(".");
@@ -473,6 +478,114 @@ test("search matches live server names as queries finish and keeps no-match dist
   applyServerDisplayMode();
   assert.equal(item.classList.contains("hidden"), false);
   assert.equal(document.getElementById("server-search-input").value, "nightfall");
+});
+
+test.describe("favorite server F5 shortcut", () => {
+  let button;
+  const alpha = server({ name: "Alpha" });
+  const bravo = server({ id: "b", name: "Bravo", address: "127.0.0.2:27015" });
+
+  function press(options = {}) {
+    const event = Object.assign(new Event("keydown", { cancelable: true }), { key: "F5" }, options);
+    document.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  test.beforeEach(async () => {
+    globalThis.document = Object.assign(new EventTarget(), document, {
+      querySelector: (selector) => document.body.querySelector(selector),
+    });
+    for (const id of [
+      "close-server-details-modal-btn", "server-sort-btn", "server-sort-menu",
+      "export-clipboard-btn", "export-file-btn", "import-clipboard-btn", "import-file-btn", "import-file-input",
+      "image-preview-modal", "refresh-all-servers-btn",
+    ]) {
+      const node = new Element();
+      node.id = id;
+      document.body.appendChild(node);
+    }
+    document.getElementById("server-sort-menu").classList.add("hidden");
+    button = document.getElementById("refresh-all-servers-btn");
+    button.click = () => { if (!button.disabled) button.listeners.get("click")(); };
+    setupServerModalListeners();
+    switchAppPage("servers", { silent: true });
+    storage.servers = [alpha, bravo];
+    await initServerStorage();
+    await renderServers();
+    queries.length = 0;
+  });
+
+  test.afterEach(() => {
+    setServerSort("weight");
+    switchAppPage("mods", { silent: true });
+  });
+
+  test("other pages, overlays, unrelated keys and modified F5 keep their default behavior", () => {
+    switchAppPage("mods", { silent: true });
+    assert.equal(press(), false);
+    switchAppPage("servers", { silent: true });
+    document.hidden = true;
+    assert.equal(press(), false);
+    document.hidden = false;
+    document.body.classList.add("hidden");
+    assert.equal(press(), false);
+    document.body.classList.remove("hidden");
+    for (const id of ["server-form-modal", "server-details-modal"]) {
+      const modal = document.getElementById(id);
+      modal.className = "modal";
+      assert.equal(press(), false, id);
+      modal.classList.add("hidden");
+    }
+    const dialog = new Element("dialog");
+    document.body.appendChild(dialog);
+    dialog.open = true;
+    assert.equal(press(), false);
+    dialog.open = false;
+    const preview = document.getElementById("image-preview-modal");
+    preview.style.display = "flex";
+    assert.equal(press(), false);
+    preview.style.display = "none";
+    assert.equal(press({ key: "F6" }), false);
+    for (const modifier of ["altKey", "ctrlKey", "shiftKey", "metaKey"]) {
+      assert.equal(press({ [modifier]: true }), false, modifier);
+    }
+    assert.deepEqual(queries, []);
+  });
+
+  test("filtered F5 shares the button's requests and busy state, and reorders only after the last result", async () => {
+    const search = document.getElementById("server-search-input");
+    document.activeElement = search;
+    search.value = "Alpha";
+    search.listeners.get("input")();
+    setServerSort("players");
+    const [first, second] = list.querySelectorAll("li.server-item");
+    assert.ok(second.classList.contains("hidden"));
+
+    button.click();
+    assert.equal(press(), true, "F5 during a click refresh must still suppress reload");
+    await settle();
+    const clicked = queries.splice(0);
+    assert.deepEqual(clicked, [alpha.address, bravo.address]);
+
+    const last = Promise.withResolvers();
+    query = (address) => address === alpha.address ? last.promise : status({ players: 8 });
+    assert.equal(press(), true);
+    assert.equal(button.disabled, true);
+    assert.equal(press(), true);
+    assert.equal(press({ repeat: true }), true);
+    await settle();
+    assert.deepEqual(queries, clicked);
+    assert.equal(row(), first);
+    assert.equal(count(second), "8/8");
+    last.resolve(status({ players: 1 }));
+    await settle();
+    assert.equal(row(), second);
+    assert.ok(second.classList.contains("hidden"));
+    assert.equal(search.value, "Alpha");
+    assert.equal(button.disabled, false);
+    assert.equal(press({ repeat: true }), true, "holding F5 past completion cannot start another round");
+    assert.deepEqual(queries, clicked);
+  });
 });
 
 test.describe("favorite server display order", () => {
