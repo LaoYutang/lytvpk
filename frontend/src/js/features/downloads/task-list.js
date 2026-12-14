@@ -19,7 +19,7 @@ const confirmPauseDownloadTask = (taskID) => window.go.app.App.ConfirmPauseDownl
 const resumeDownloadTask = (taskID) => window.go.app.App.ResumeDownloadTask(taskID);
 const pauseConfirmationRequired = "DOWNLOAD_PAUSE_CONFIRMATION_REQUIRED";
 const pendingTaskActions = new Set();
-const stoppedProgressStatuses = new Set(["pausing", "paused", "cancelling", "failing", "cancelled", "finalizing", "completed", "failed"]);
+const stoppedProgressStatuses = new Set(["pending", "pausing", "paused", "cancelling", "failing", "cancelled", "finalizing", "completed", "failed"]);
 const taskStore = createTaskListStore();
 const rowRecords = new WeakMap();
 const movementAnimations = new WeakMap();
@@ -247,7 +247,7 @@ function patchTaskElement(row, task) {
   if (record.installedBadge) updateInstalledBadge(record.installedBadge);
   row.dataset.status = task.status;
   const colors = { pending: "#ff9800", selecting_ip: "#9c27b0", downloading: "#2196f3", pausing: "#ff9800", cancelling: "#ff9800", failing: "#ff9800", paused: "#ff9800", finalizing: "#2196f3", completed: "#4caf50", failed: "#f44336", cancelled: "#888" };
-  const labels = { pending: "等待中", selecting_ip: "优选线路中...", downloading: "下载中", pausing: "正在暂停...", cancelling: "正在取消...", failing: "正在结束...", paused: "已暂停", finalizing: "正在完成...", completed: "已完成", failed: "失败", cancelled: "已取消" };
+  const labels = { pending: "排队中", selecting_ip: "优选线路中...", downloading: "下载中", pausing: "正在暂停...", cancelling: "正在取消...", failing: "正在结束...", paused: "已暂停", finalizing: "正在完成...", completed: "已完成", failed: "失败", cancelled: "已取消" };
   record.title.textContent = task.title || "";
   record.title.title = task.title || "";
   record.filename.textContent = task.filename || "";

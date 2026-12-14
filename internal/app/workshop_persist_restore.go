@@ -107,6 +107,8 @@ func (a *App) loadDownloadTasks() error {
 	}
 	taskManager.mu.Lock()
 	taskManager.tasks = restored
+	taskManager.waiting.Init()
+	taskManager.running = 0
 	taskManager.mu.Unlock()
 	return nil
 }

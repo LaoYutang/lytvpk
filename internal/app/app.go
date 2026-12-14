@@ -106,6 +106,7 @@ type App struct {
 	apiGeneration                  uint64
 	workshopFixedIP                string
 	workshopIPOperator             string
+	maxConcurrentDownloads         int
 	workshopMetaEnabled            bool
 	workshopUpdateCheckEnabled     bool
 	workshopBrowserTarget          string
@@ -147,6 +148,7 @@ type ConfigFile struct {
 	WorkshopPreferredIP            *bool              `json:"workshopPreferredIP,omitempty"`
 	WorkshopFixedIP                *string            `json:"workshopFixedIP,omitempty"`
 	WorkshopIPOperator             string             `json:"workshopIPOperator,omitempty"`
+	MaxConcurrentDownloads         int                `json:"maxConcurrentDownloads"`
 	WorkshopMetaEnabled            *bool              `json:"workshopMetaEnabled,omitempty"`
 	WorkshopUpdateCheckEnabled     *bool              `json:"workshopUpdateCheckEnabled,omitempty"`
 	WorkshopBrowserTarget          *string            `json:"workshopBrowserTarget,omitempty"`
@@ -175,6 +177,7 @@ type ConfigFile struct {
 	// v6: server view; v7: preferred Workshop IP operator; v8: MCP settings.
 	// v9: configurable local MCP port.
 	// v10: independent MCP MOD download permission.
+	// v12: simultaneous download task limit.
 	MigrationVersion int `json:"migrationVersion"`
 }
 
@@ -293,6 +296,7 @@ func NewApp() *App {
 		problemScanPath:           problemScanPath,
 		workshopHistoryPath:       workshopHistoryPath,
 		workshopPreferredIP:       true, // 默认开启优选IP
+		maxConcurrentDownloads:    defaultMaxConcurrentDownloads,
 		workshopDNSConfig:         defaultWorkshopDNSConfig(),
 		apiLine:                   network.APILinePrimary,
 		workshopMetaEnabled:       true,     // 默认开启工坊meta信息存储

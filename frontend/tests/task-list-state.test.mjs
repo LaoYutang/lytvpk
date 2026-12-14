@@ -2,14 +2,35 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createTaskListStore } from "../src/js/features/downloads/task-list-state.js";
 
-test("new tasks stay above older tasks regardless of download status", () => {
+test("shuffled snapshots restore oldest first, preserving nanoseconds and numeric sequence ties", () => {
   const store = createTaskListStore();
-  store.upsert({ id: "1900000000000000001-9", status: "downloading" });
-  store.upsert({ id: "1900000000000000002-10", status: "pending" });
-  store.upsert({ id: "1900000000000000002-11", status: "failed" });
-  assert.deepEqual(store.values().map((task) => task.id), [
-    "1900000000000000002-11", "1900000000000000002-10", "1900000000000000001-9",
-  ]);
+  const ids = ["1900000000000000001-99", "1900000000000000002-9", "1900000000000000002-10"];
+  const tasks = ids.map((id) => ({ id, created_at: "2026-12-14 10:03:00", status: "paused" }));
+  store.applySnapshot([tasks[2], tasks[0], tasks[1]], store.beginRefresh());
+  assert.deepEqual(store.values().map((task) => task.id), ids);
+  store.upsert({ id: ids[0], status: "pending" });
+  store.upsert({ id: ids[1], status: "downloading", progress: 42 });
+  store.upsert({ id: ids[2], status: "completed" });
+  assert.deepEqual(store.values().map((task) => task.id), ids);
+  store.applySnapshot(tasks.toReversed(), store.beginRefresh());
+  assert.deepEqual(store.values().map((task) => task.id), ids);
+});
+
+test("creation time takes priority and opaque legacy IDs keep their first-seen order on ties", () => {
+  const store = createTaskListStore();
+  const late = { id: "legacy-a", created_at: "2026-12-14 00:00:01" };
+  const early = { id: "legacy-z", created_at: "2026-12-13 23:59:59" };
+  const peer = { id: "legacy-b", created_at: early.created_at };
+  store.applySnapshot([late, early, peer], store.beginRefresh());
+  store.applySnapshot([peer, early, late], store.beginRefresh());
+  store.upsert({ id: early.id, progress: 50 });
+  assert.deepEqual(store.values().map((task) => task.id), [early.id, peer.id, late.id]);
+});
+
+test("old numeric IDs without creation metadata sort numerically", () => {
+  const store = createTaskListStore();
+  store.applySnapshot([{ id: "10" }, { id: "2" }], store.beginRefresh());
+  assert.deepEqual(store.values().map((task) => task.id), ["2", "10"]);
 });
 
 test("late refresh snapshots cannot overwrite newer status or progress events", () => {

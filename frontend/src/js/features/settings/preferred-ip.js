@@ -1,3 +1,4 @@
+import { createSettingsDropdown, positionSettingsMenu } from "./settings-dropdown.js";
 import { updateConfigCache } from "../../core/config.js";
 import { getAPILineSnapshot, isCurrentAPILine, subscribeAPILineChange } from "../../core/api-line.js";
 import { updateAPILineStatus } from "./api-line.js";
@@ -152,33 +153,17 @@ export async function appendPreferredIPSettings(container, {
   operatorDescription.id = "settings-ip-operator-description";
   const operatorInfo = element("div", "setting-row-info");
   operatorInfo.append(operatorLabel, operatorDescription);
-  const operatorDropdown = element("div", "single-select-dropdown settings-ip-operator-dropdown");
-  const operator = element("button", "select-trigger");
-  operator.id = "settings-ip-operator";
-  operator.type = "button";
-  const operatorValue = element("span");
-  operatorValue.id = "settings-ip-operator-value";
-  operator.append(operatorValue);
-  const operatorMenu = element("div", "select-menu hidden");
-  operatorMenu.id = "settings-ip-operator-menu";
-  operatorMenu.setAttribute("role", "listbox");
-  operatorMenu.setAttribute("aria-labelledby", operatorLabel.id);
-  operator.setAttribute("aria-haspopup", "listbox");
-  operator.setAttribute("aria-disabled", "false");
-  operator.setAttribute("aria-expanded", "false");
-  operator.setAttribute("aria-controls", operatorMenu.id);
-  operator.setAttribute("aria-labelledby", `${operatorLabel.id} ${operatorValue.id}`);
-  operator.setAttribute("aria-describedby", operatorDescription.id);
-  const operatorOptions = ["", ...networkOperators].map((value) => {
-    const option = element("button", "select-option", value || "不指定");
-    option.type = "button";
-    option.dataset.value = value;
-    option.tabIndex = -1;
-    option.setAttribute("role", "option");
-    operatorMenu.append(option);
-    return option;
+  const operatorSelect = createSettingsDropdown({
+    id: "settings-ip-operator",
+    label: operatorLabel,
+    description: operatorDescription,
+    values: ["", ...networkOperators],
+    format: (value) => value || "不指定",
+    isAvailable: () => !saving && !autoTools.hidden && isCurrentPage(),
+    onSelect: () => { if (markDirty()) return applyChange("operator"); },
   });
-  operatorDropdown.append(operator, operatorMenu);
+  const { trigger: operator, dropdown: operatorDropdown } = operatorSelect;
+  operatorDropdown.classList.add("settings-ip-operator-dropdown");
   const reselect = element("button", "btn btn-ghost btn-small", "立即重新优选");
   reselect.type = "button";
   reselect.id = "settings-ip-reselect";
@@ -217,20 +202,7 @@ export async function appendPreferredIPSettings(container, {
   form.append(row, modeSection, error);
 
   const isFixed = () => fixedMode.radio.checked;
-  const setOperatorMenuOpen = (open) => {
-    operatorMenu.classList.toggle("hidden", !open);
-    operator.setAttribute("aria-expanded", String(open));
-    if (open) operatorOptions.find((option) => option.dataset.value === operator.value)?.focus();
-  };
-  const displayOperator = (value) => {
-    operator.value = value;
-    operatorValue.textContent = value || "不指定";
-    for (const option of operatorOptions) {
-      const selected = option.dataset.value === value;
-      option.classList.toggle("active", selected);
-      option.setAttribute("aria-selected", String(selected));
-    }
-  };
+
   const updateReselectButton = () => {
     const busy = selectionActive || reselectionInFlight;
     reselect.disabled = busy || saving || !saved.enabled || !!saved.fixedIP || !enabled.checked || isFixed();
@@ -241,7 +213,7 @@ export async function appendPreferredIPSettings(container, {
     modeSection.style.display = enabled.checked ? "" : "none";
     tools.style.display = isFixed() ? "" : "none";
     autoTools.hidden = !enabled.checked || isFixed();
-    if (autoTools.hidden) setOperatorMenuOpen(false);
+    if (autoTools.hidden) operatorSelect.close();
     updateReselectButton();
     if (!["loading", "error", "idle"].includes(trigger.dataset.ipPoolState)) {
       updateIPOptionTrigger(trigger, options, input.value.trim());
@@ -257,7 +229,7 @@ export async function appendPreferredIPSettings(container, {
     enabled.checked = saved.enabled;
     modeInputs.forEach((radio) => { radio.checked = radio.value === (saved.fixedIP ? "fixed" : "auto"); });
     input.value = saved.fixedIP;
-    displayOperator(saved.operator);
+    operatorSelect.setValue(saved.operator);
     dirty = false;
     menu.classList.add("hidden");
     updateDraftView();
@@ -265,13 +237,11 @@ export async function appendPreferredIPSettings(container, {
   const setSaving = (value) => {
     saving = value;
     [...modeInputs, enabled, input, ...menu.querySelectorAll(".settings-ip-option")].forEach((node) => { node.disabled = value; });
-    operator.setAttribute("aria-disabled", String(value));
-    operator.classList.toggle("is-disabled", value);
+    operatorSelect.setDisabled(value);
     updateTriggerAvailability(trigger, () => saving);
     updateReselectButton();
     form.setAttribute("aria-busy", String(value));
     if (value) {
-      setOperatorMenuOpen(false);
       menu.classList.add("hidden");
     }
   };
@@ -321,7 +291,6 @@ export async function appendPreferredIPSettings(container, {
   };
   const closeMenu = (event) => {
     if (!dropdown.contains(event.target)) menu.classList.add("hidden");
-    if (!operatorDropdown.contains(event.target)) setOperatorMenuOpen(false);
   };
   const refreshCandidateMenuLayout = () => {
     if (isCurrentPage() && !menu.classList.contains("hidden")) positionIPOptionMenu(menu);
@@ -330,6 +299,7 @@ export async function appendPreferredIPSettings(container, {
   const controller = {
     dispose() {
       disposed = true;
+      operatorSelect.close();
       statusSequence++;
       for (const stop of stopSelectionEvents) {
         try { stop?.(); } catch { /* An old event source must not retain this card. */ }
@@ -406,47 +376,7 @@ export async function appendPreferredIPSettings(container, {
     // last effective fixed address or publishing an incomplete manual mode.
     await applyChange("discrete", !enabled.checked);
   });
-  operator.addEventListener("click", () => {
-    if (saving || autoTools.hidden || !isCurrentPage()) return;
-    setOperatorMenuOpen(operatorMenu.classList.contains("hidden"));
-  });
-  operator.addEventListener("keydown", (event) => {
-    if (saving || autoTools.hidden || !isCurrentPage() || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
-    event.preventDefault();
-    setOperatorMenuOpen(true);
-  });
-  operatorMenu.addEventListener("keydown", (event) => {
-    const index = operatorOptions.indexOf(event.target);
-    if (index < 0) return;
-    if (event.key === "Escape" || event.key === "Tab") {
-      if (event.key === "Escape") event.preventDefault();
-      operator.focus();
-      setOperatorMenuOpen(false);
-      return;
-    }
-    let target;
-    switch (event.key) {
-      case "ArrowDown": target = operatorOptions[(index + 1) % operatorOptions.length]; break;
-      case "ArrowUp": target = operatorOptions[(index + operatorOptions.length - 1) % operatorOptions.length]; break;
-      case "Home": target = operatorOptions[0]; break;
-      case "End": target = operatorOptions.at(-1); break;
-      default: return;
-    }
-    event.preventDefault();
-    target.focus();
-  });
-  operatorDropdown.addEventListener("focusout", (event) => {
-    if (!operatorDropdown.contains(event.relatedTarget)) setOperatorMenuOpen(false);
-  });
-  operatorOptions.forEach((option) => {
-    option.addEventListener("click", async () => {
-      if (operatorMenu.classList.contains("hidden") || !markDirty()) return;
-      displayOperator(option.dataset.value);
-      operator.focus();
-      setOperatorMenuOpen(false);
-      await applyChange("operator");
-    });
-  });
+
   reselect.addEventListener("click", async () => {
     if (reselect.disabled || reselectionInFlight || !isCurrentPage()) return;
     const revision = savedRevision;
@@ -546,27 +476,7 @@ function updateTriggerAvailability(trigger, isLocked) {
 
 function positionIPOptionMenu(menu) {
   const row = menu.closest("#settings-fixed-ip-tools");
-  const panel = menu.closest("#settings-panel-network");
-  if (!row || !panel) return;
-
-  const rowBounds = row.getBoundingClientRect();
-  const panelBounds = panel.getBoundingClientRect();
-  if (!rowBounds.height || !panelBounds.height) return;
-  const visibleTop = Math.max(0, panelBounds.top);
-  const visibleBottom = Math.min(window.innerHeight, panelBounds.bottom);
-  if (rowBounds.bottom <= visibleTop || rowBounds.top >= visibleBottom) {
-    menu.classList.add("hidden");
-    return;
-  }
-
-  menu.style.maxHeight = "";
-  const menuHeight = menu.getBoundingClientRect().height;
-  const above = Math.max(0, Math.floor(rowBounds.top - visibleTop));
-  const below = Math.max(0, Math.floor(visibleBottom - rowBounds.bottom));
-  const opensUp = below < menuHeight && above > below;
-  const available = opensUp ? above : below;
-  menu.classList.toggle("settings-ip-option-menu-up", opensUp);
-  if (available < menuHeight) menu.style.maxHeight = `${available}px`;
+  if (!positionSettingsMenu(menu, row, "settings-ip-option-menu-up", 0)) menu.classList.add("hidden");
 }
 
 function showIPOptionMenu(menu) {

@@ -1,6 +1,7 @@
 import { appendWorkshopDNSSettings } from "./workshop-dns.js";
 import { appendAPILineSettings } from "./api-line.js";
 import { appendPreferredIPSettings } from "./preferred-ip.js";
+import { appendDownloadLimitSettings } from "./download-limit.js";
 import { appendServerViewSettings } from "./server-view.js";
 import { appendAIToolsPanel } from "./ai-tools.js";
 export { loadIPOptionsForDropdown } from "./preferred-ip.js";
@@ -243,6 +244,11 @@ export async function renderSettingsPage({
     showNotification,
   });
   if (!isCurrentPage()) return;
+  appendDownloadLimitSettings(layout, {
+    isCurrentRender: isCurrentPage,
+    showNotification,
+    showError,
+  });
   await appendAPILineSettings(layout, {
     isCurrentRender: isCurrentPage,
     GetAPILine,

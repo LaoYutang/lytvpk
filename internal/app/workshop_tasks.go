@@ -24,17 +24,23 @@ type downloadTransferState struct {
 	completedBlocks    []bool
 }
 
-func (a *App) emitDownloadTaskEvent(name string, task *DownloadTask) {
+func (a *App) notifyDownloadTask(name string, task *DownloadTask) {
 	// Wails supplies the events bus in its context. Tests and other headless
 	// callers have no bus; EventsEmit would terminate their process.
 	if a.ctx != nil && a.ctx.Value("events") != nil {
 		// Snapshot and enqueue under the same mutex so an earlier status cannot be
 		// delivered after a later one (for example pausing after paused).
 		taskManager.mu.Lock()
-		snapshot := *task
-		runtime.EventsEmit(a.ctx, name, &snapshot)
+		if current := taskManager.tasks[task.ID]; current != nil {
+			snapshot := *current
+			runtime.EventsEmit(a.ctx, name, &snapshot)
+		}
 		taskManager.mu.Unlock()
 	}
+}
+
+func (a *App) emitDownloadTaskEvent(name string, task *DownloadTask) {
+	a.notifyDownloadTask(name, task)
 	if name == "task_progress" {
 		a.scheduleDownloadTasksSave()
 	} else if err := a.persistDownloadTasksNow(); err != nil {
@@ -42,9 +48,15 @@ func (a *App) emitDownloadTaskEvent(name string, task *DownloadTask) {
 	}
 }
 
-func (a *App) finishDownloadRun(task *DownloadTask) {
+// Release the reservation together with the terminal state. A resume or retry
+// may reuse this task as soon as it becomes visible to other callers.
+func (a *App) finishDownloadRun(task *DownloadTask, completed bool) bool {
 	a.downloadPersistMu.Lock()
 	taskManager.mu.Lock()
+	task.cancelFunc()
+	task.cancelFunc = nil
+	taskManager.running--
+	waiting := taskManager.waiting.Len() != 0
 	switch task.Status {
 	case "pausing":
 		task.Status = "paused"
@@ -85,6 +97,14 @@ func (a *App) finishDownloadRun(task *DownloadTask) {
 		task.Notice = ""
 	case "failing":
 		task.Status = "failed"
+	default:
+		if completed {
+			task.Status = "completed"
+			task.Error = ""
+		} else {
+			task.Status = "failed"
+			task.Error = "下载任务异常中断"
+		}
 	}
 	if task.Status == "failed" || task.Status == "cancelled" {
 		if task.transfer != nil {
@@ -103,8 +123,15 @@ func (a *App) finishDownloadRun(task *DownloadTask) {
 		}
 	}
 	taskManager.mu.Unlock()
+	// The exit flush must not overtake a worker's final checkpoint.
+	if a.configDir != "" {
+		if err := a.persistDownloadTasksNowLocked(); err != nil {
+			log.Printf("保存下载任务记录失败: %v", err)
+		}
+	}
 	a.downloadPersistMu.Unlock()
-	a.emitDownloadTaskEvent("task_updated", task)
+	a.notifyDownloadTask("task_updated", task)
+	return waiting
 }
 
 func (a *App) beginDownloadFinalizing(ctx context.Context, task *DownloadTask) bool {
