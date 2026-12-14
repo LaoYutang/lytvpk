@@ -72,6 +72,10 @@ class Element {
     this.append(...nodes);
   }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  removeAttribute(name) { this.attributes.delete(name); }
+  focus() { document.activeElement = this; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   addEventListener(name, callback) { this.listeners.set(name, callback); }
   matches(selector) {
     if (selector.includes(", ")) return selector.split(", ").some((part) => this.matches(part));
@@ -114,6 +118,8 @@ let clipboardWrites;
 let clipboardWrite;
 let feedback;
 let confirmAction;
+let appendBatch;
+let saveSnapshot;
 
 function server(overrides = {}) {
   return { id: "favorite-one", name: "Favorite server", address: "127.0.0.1:27015", ...overrides };
@@ -171,6 +177,7 @@ test.beforeEach(async (t) => {
   feedback = [];
   confirmAction = undefined;
   clipboardWrite = async (address) => { clipboardWrites.push(address); };
+  saveSnapshot = async (next) => { storage = structuredClone(next); };
   query = async () => status();
   lookupMap = async (code) => code;
   configureServers({
@@ -180,7 +187,8 @@ test.beforeEach(async (t) => {
     showError: (message) => feedback.push({ type: "error", message }),
     showConfirmModal: (_, __, action) => { confirmAction = action; },
     GetServerStorage: async () => structuredClone(storage),
-    SaveServerStorage: async (next) => { storage = structuredClone(next); },
+    SaveServerStorage: (next) => saveSnapshot(next),
+    AddFavoriteServers: (rows) => appendBatch(rows),
     FetchServerInfo: (address) => { queries.push(address); return query(address); },
     FetchPlayerList: (address) => { playerQueries.push(address); return new Promise(() => {}); },
     ConnectToServer: async (address) => { connections.push(address); },
@@ -480,7 +488,7 @@ test("search matches live server names as queries finish and keeps no-match dist
   assert.equal(document.getElementById("server-search-input").value, "nightfall");
 });
 
-test.describe("favorite server F5 shortcut", () => {
+test.describe("favorite server toolbar", () => {
   let button;
   const alpha = server({ name: "Alpha" });
   const bravo = server({ id: "b", name: "Bravo", address: "127.0.0.2:27015" });
@@ -497,13 +505,17 @@ test.describe("favorite server F5 shortcut", () => {
     });
     for (const id of [
       "close-server-details-modal-btn", "server-sort-btn", "server-sort-menu",
+      "server-add-group", "server-add-toggle", "server-add-menu", "open-server-batch-btn",
+      "server-batch-modal", "server-batch-input", "server-batch-feedback",
+      "server-batch-save", "server-batch-cancel", "server-batch-close",
       "export-clipboard-btn", "export-file-btn", "import-clipboard-btn", "import-file-btn", "import-file-input",
       "image-preview-modal", "refresh-all-servers-btn",
     ]) {
-      const node = new Element();
+      const node = new Element(id === "server-batch-modal" ? "dialog" : "div");
       node.id = id;
       document.body.appendChild(node);
     }
+    document.getElementById("server-add-menu").classList.add("hidden");
     document.getElementById("server-sort-menu").classList.add("hidden");
     button = document.getElementById("refresh-all-servers-btn");
     button.click = () => { if (!button.disabled) button.listeners.get("click")(); };
@@ -518,6 +530,118 @@ test.describe("favorite server F5 shortcut", () => {
   test.afterEach(() => {
     setServerSort("weight");
     switchAppPage("mods", { silent: true });
+  });
+
+  test("batch add validates current text and applies only a successful snapshot", async () => {
+    const dialog = document.getElementById("server-batch-modal");
+    const input = document.getElementById("server-batch-input");
+    const message = document.getElementById("server-batch-feedback");
+    const save = document.getElementById("server-batch-save");
+    const submit = save.listeners.get("click");
+    const requests = [];
+    let resolve;
+    appendBatch = (rows) => {
+      requests.push(rows);
+      return new Promise((done) => { resolve = done; });
+    };
+    document.getElementById("open-server-batch-btn").listeners.get("click")();
+    assert.equal(press(), false);
+    const bad = "example.org,Delta\n\n127.0.0.1:70000";
+    input.value = bad;
+    await submit();
+    assert.equal(dialog.open, true);
+    assert.equal(input.value, bad);
+    assert.match(message.textContent, /第 3 行.*端口/u);
+    assert.deepEqual(requests, []);
+
+    input.value = "example.org,Delta\nEXAMPLE.org:27015\n127.0.0.1";
+    input.listeners.get("input")();
+    assert.equal(message.textContent, "");
+    const pending = submit();
+    await submit();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0], [
+      { line: 1, address: "example.org:27015", name: "Delta" },
+      { line: 3, address: "127.0.0.1:27015", name: "" },
+    ]);
+    assert.equal(input.readOnly, true);
+    assert.equal(queries.length, 0);
+    const delta = server({ id: "d", name: "Delta", address: "example.org:27015" });
+    resolve({ added: 1, storage: { servers: [alpha, bravo, delta], recentServers: [] } });
+    await pending;
+    assert.equal(dialog.open, false);
+    assert.deepEqual(queries, [alpha.address, bravo.address, delta.address]);
+    assert.equal(feedback.length, 1);
+    assert.match(feedback[0].message, /1 台.*2 行/u);
+  });
+
+  test("no additions, save errors and cancellation leave the list untouched", async () => {
+    const dialog = document.getElementById("server-batch-modal");
+    const input = document.getElementById("server-batch-input");
+    const submit = document.getElementById("server-batch-save").listeners.get("click");
+    const message = document.getElementById("server-batch-feedback");
+    document.getElementById("open-server-batch-btn").listeners.get("click")();
+    input.value = "example.org";
+    appendBatch = async () => ({ added: 0, storage: { servers: [] } });
+    await submit();
+    assert.match(message.textContent, /没有可添加/u);
+    assert.equal(dialog.open, true);
+    appendBatch = async () => { throw new Error("磁盘已满"); };
+    await submit();
+    assert.match(message.textContent, /磁盘已满/u);
+    assert.equal(input.value, "example.org");
+    assert.equal(input.readOnly, false);
+    assert.equal(dialog.open, true);
+    document.getElementById("server-batch-cancel").listeners.get("click")();
+    assert.equal(dialog.open, false);
+    assert.deepEqual(getServers().map((s) => s.name), ["Alpha", "Bravo"]);
+    assert.deepEqual(queries, []);
+    assert.deepEqual(feedback, []);
+  });
+
+  test("batch waits for a pending save and a delayed file import sees the appended favorites", async (t) => {
+    const prior = Promise.withResolvers();
+    const batch = Promise.withResolvers();
+    const writes = [];
+    saveSnapshot = async (next) => {
+      writes.push(next);
+      if (writes.length === 1) await prior.promise;
+      storage = structuredClone(next);
+    };
+    row().querySelector(".connect-server-btn").listeners.get("click")();
+    await settle();
+    assert.equal(writes.length, 1);
+
+    let finishImport;
+    globalThis.FileReader = class {
+      readAsText() {
+        finishImport = () => this.onload({ target: { result: '[{"name":"Echo","address":"echo.test"}]' } });
+      }
+    };
+    t.after(() => { delete globalThis.FileReader; });
+    document.getElementById("import-file-input").listeners.get("change")({ target: { files: [{}] } });
+    let started = false;
+    appendBatch = () => {
+      started = true;
+      return batch.promise;
+    };
+    document.getElementById("open-server-batch-btn").listeners.get("click")();
+    document.getElementById("server-batch-input").value = "delta.test,Delta";
+    const pending = document.getElementById("server-batch-save").listeners.get("click")();
+    assert.equal(started, false);
+    prior.resolve();
+    await settle();
+    assert.equal(started, true);
+    finishImport();
+    await settle();
+    assert.equal(writes.length, 1);
+    const delta = server({ id: "d", name: "Delta", address: "delta.test:27015" });
+    batch.resolve({ added: 1, storage: { ...storage, servers: [...storage.servers, delta] } });
+    await pending;
+    await settle();
+    assert.equal(writes.length, 2);
+    assert.deepEqual(storage.servers.map((s) => s.name), ["Alpha", "Bravo", "Delta", "Echo"]);
+    assert.equal(storage.recentServers[0].address, alpha.address);
   });
 
   test("other pages, overlays, unrelated keys and modified F5 keep their default behavior", () => {

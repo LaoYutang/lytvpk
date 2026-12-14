@@ -5,6 +5,8 @@ import {network} from '../models';
 import {parser} from '../models';
 import {minidump} from '../models';
 
+export function AddFavoriteServers(arg1:Array<app.FavoriteServerInput>):Promise<app.FavoriteServerBatchResult>;
+
 export function AddWorkshopHistoryEntries(arg1:Array<app.WorkshopHistoryItem>):Promise<app.WorkshopHistoryStorage>;
 
 export function AutoDiscoverAddons():Promise<string>;
