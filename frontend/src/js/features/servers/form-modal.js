@@ -1,5 +1,6 @@
 import { normalizePanelUrl } from "./panel-url.js";
 import { normalizeServerAddress } from "./address.js";
+import { serverKey } from "./server-key.js";
 
 let showError;
 let showNotification;
@@ -8,7 +9,6 @@ let saveServers;
 let initServerStorage;
 let renderServers;
 let renderLaunchServerMenu;
-let fetchServerInfo;
 
 export function configureFormModal(deps) {
   ({
@@ -19,14 +19,12 @@ export function configureFormModal(deps) {
     initServerStorage,
     renderServers,
     renderLaunchServerMenu,
-    fetchServerInfo,
   } = deps);
 }
 
-let currentEditIndex = -1;
-let isEditMode = false;
+let editingKey = null;
 
-export function openServerFormModal(index = -1) {
+export function openServerFormModal(server = null) {
   const modal = document.getElementById("server-form-modal");
   const title = document.getElementById("server-form-title");
   const nameInput = document.getElementById("form-server-name");
@@ -55,32 +53,22 @@ export function openServerFormModal(index = -1) {
   advancedContent?.classList.add("hidden");
   advancedToggle?.setAttribute("aria-expanded", "false");
 
-  if (index >= 0) {
-    isEditMode = true;
-    currentEditIndex = index;
-    title.textContent = "编辑服务器";
-
-    const servers = getServers();
-    const server = servers[index];
-    if (server) {
-      nameInput.value = server.name;
-      addressInput.value = server.address;
-      weightInput.value = server.weight || 0;
-      if (panelUrlInput) panelUrlInput.value = server.panelUrl || "";
-      if (panelPasswordInput && server.panelPasswordSet) {
-        panelPasswordInput.placeholder = "留空则保留已保存密码";
-      }
-      if (passwordStatus) {
-        passwordStatus.textContent = server.panelPasswordSet
-          ? "已保存密码"
-          : "未保存密码";
-        passwordStatus.classList.toggle("active", Boolean(server.panelPasswordSet));
-      }
+  editingKey = server ? serverKey(server) : null;
+  title.textContent = server ? "编辑服务器" : "添加服务器";
+  if (server) {
+    nameInput.value = server.name;
+    addressInput.value = server.address;
+    weightInput.value = server.weight || 0;
+    if (panelUrlInput) panelUrlInput.value = server.panelUrl || "";
+    if (panelPasswordInput && server.panelPasswordSet) {
+      panelPasswordInput.placeholder = "留空则保留已保存密码";
     }
-  } else {
-    isEditMode = false;
-    currentEditIndex = -1;
-    title.textContent = "添加服务器";
+    if (passwordStatus) {
+      passwordStatus.textContent = server.panelPasswordSet
+        ? "已保存密码"
+        : "未保存密码";
+      passwordStatus.classList.toggle("active", Boolean(server.panelPasswordSet));
+    }
   }
 
   modal.classList.remove("hidden");
@@ -89,8 +77,7 @@ export function openServerFormModal(index = -1) {
 
 export function closeServerFormModal() {
   document.getElementById("server-form-modal").classList.add("hidden");
-  currentEditIndex = -1;
-  isEditMode = false;
+  editingKey = null;
 }
 
 export async function saveServerForm() {
@@ -142,19 +129,20 @@ export async function saveServerForm() {
   };
 
   try {
-    if (isEditMode) {
-      if (currentEditIndex >= 0 && currentEditIndex < servers.length) {
-        servers[currentEditIndex] = buildServerPayload(servers[currentEditIndex]);
-        await saveServers(servers);
-        await initServerStorage();
-        showNotification("服务器修改成功", "success");
+    const key = editingKey;
+    if (key) {
+      const index = servers.findIndex((entry) => serverKey(entry) === key);
+      if (index < 0) {
+        showError("保存失败：服务器已不存在");
+        return;
       }
+      servers[index] = buildServerPayload(servers[index]);
     } else {
       servers.push(buildServerPayload());
-      await saveServers(servers);
-      await initServerStorage();
-      showNotification("服务器添加成功", "success");
     }
+    await saveServers(servers);
+    await initServerStorage();
+    showNotification(key ? "服务器修改成功" : "服务器添加成功", "success");
   } catch (err) {
     console.error("保存服务器失败:", err);
     await initServerStorage();
@@ -164,14 +152,6 @@ export async function saveServerForm() {
   renderServers();
   renderLaunchServerMenu();
   closeServerFormModal();
-
-  const newServers = getServers();
-  const newIndex = newServers.findIndex(
-    (s) => s.address === address && s.name === name
-  );
-  if (newIndex !== -1) {
-    fetchServerInfo(address, newIndex);
-  }
 }
 
 function toggleServerAdvancedConfig() {
@@ -184,7 +164,7 @@ function toggleServerAdvancedConfig() {
 export function setupFormModalListeners() {
   document
     .getElementById("open-add-server-modal-btn")
-    .addEventListener("click", () => openServerFormModal(-1));
+    .addEventListener("click", () => openServerFormModal());
 
   document
     .getElementById("close-server-form-modal-btn")
@@ -195,16 +175,6 @@ export function setupFormModalListeners() {
   document
     .getElementById("save-server-form-btn")
     .addEventListener("click", saveServerForm);
-
-  document
-    .getElementById("global-edit-server-btn")
-    .addEventListener("click", () => {
-      const dropdown = document.getElementById("global-dropdown");
-      const index = parseInt(dropdown.dataset.index);
-      if (!isNaN(index)) {
-        openServerFormModal(index);
-      }
-    });
 
   document
     .getElementById("server-advanced-toggle")

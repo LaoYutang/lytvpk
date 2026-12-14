@@ -5,9 +5,14 @@ import {
   applyServerSearch,
   configureServers,
   fetchServerInfo,
+  getServers,
   initServerStorage,
+  refreshAllServers,
   renderServers,
+  setServerSort,
+  setupServerActionMenu,
 } from "../src/js/features/servers/servers.js";
+import { setupFormModalListeners } from "../src/js/features/servers/form-modal.js";
 
 class Element {
   constructor(tagName = "div") {
@@ -43,6 +48,16 @@ class Element {
     node.remove();
     node.parentElement = this;
     this.children.push(node);
+    return node;
+  }
+  insertBefore(node, reference) {
+    if (reference == null) return this.appendChild(node);
+    if (node === reference) return node;
+    node.remove();
+    const index = this.children.indexOf(reference);
+    assert.notEqual(index, -1, "reference must be a child");
+    this.children.splice(index, 0, node);
+    node.parentElement = this;
     return node;
   }
   remove() {
@@ -93,6 +108,7 @@ let playerQueries;
 let clipboardWrites;
 let clipboardWrite;
 let feedback;
+let confirmAction;
 
 function server(overrides = {}) {
   return { id: "favorite-one", name: "Favorite server", address: "127.0.0.1:27015", ...overrides };
@@ -113,6 +129,9 @@ test.beforeEach(async (t) => {
   body.appendChild(list);
   for (const id of [
     "server-search-input", "global-dropdown",
+    "server-form-modal", "server-form-title", "form-server-name", "form-server-address", "form-server-weight",
+    "open-add-server-modal-btn", "close-server-form-modal-btn", "cancel-server-form-btn",
+    "save-server-form-btn", "global-edit-server-btn", "global-delete-server-btn", "global-details-server-btn",
     "server-details-modal", "details-server-name", "server-details-loading",
     "server-details-content", "details-map", "details-players", "details-player-list",
   ]) {
@@ -121,6 +140,7 @@ test.beforeEach(async (t) => {
     if (id.endsWith("modal") || id === "global-dropdown") node.classList.add("hidden");
     body.appendChild(node);
   }
+  globalThis.window = new EventTarget();
   globalThis.document = {
     body,
     createElement: (tag) => new Element(tag),
@@ -144,6 +164,7 @@ test.beforeEach(async (t) => {
   playerQueries = [];
   clipboardWrites = [];
   feedback = [];
+  confirmAction = undefined;
   clipboardWrite = async (address) => { clipboardWrites.push(address); };
   query = async () => status();
   lookupMap = async (code) => code;
@@ -152,7 +173,9 @@ test.beforeEach(async (t) => {
     ClipboardSetText: (address) => clipboardWrite(address),
     showNotification: (message) => feedback.push({ type: "success", message }),
     showError: (message) => feedback.push({ type: "error", message }),
+    showConfirmModal: (_, __, action) => { confirmAction = action; },
     GetServerStorage: async () => structuredClone(storage),
+    SaveServerStorage: async (next) => { storage = structuredClone(next); },
     FetchServerInfo: (address) => { queries.push(address); return query(address); },
     FetchPlayerList: (address) => { playerQueries.push(address); return new Promise(() => {}); },
     ConnectToServer: async (address) => { connections.push(address); },
@@ -161,6 +184,7 @@ test.beforeEach(async (t) => {
   await initServerStorage();
 });
 test.after(() => {
+  delete globalThis.window;
   delete globalThis.document;
   delete globalThis.DOMParser;
 });
@@ -214,7 +238,7 @@ test("the card subtitle uses literal live-server text and clears on query failur
   assert.equal(row().querySelector(".server-live-name").textContent, name);
   assert.equal(row().querySelector(".server-live-name").title, name);
   query = async () => { throw new Error("fixture timeout"); };
-  await fetchServerInfo(server().address, 0);
+  await fetchServerInfo(server().address);
   assert.equal(row().querySelector(".server-live-name").textContent, "");
   assert.equal(label(), "查询失败");
 });
@@ -228,7 +252,7 @@ test("zero population, a failed query and an unfinished retry remain distinct", 
   assert.equal(row().dataset.queryState, "empty");
 
   query = async () => { throw new Error("fixture query timeout"); };
-  await fetchServerInfo(server().address, 0);
+  await fetchServerInfo(server().address);
   assert.equal(count(), "—");
   assert.equal(label(), "查询失败");
   assert.equal(row().dataset.queryState, "error");
@@ -237,7 +261,7 @@ test("zero population, a failed query and an unfinished retry remain distinct", 
 
   const retry = Promise.withResolvers();
   query = () => retry.promise;
-  const pending = fetchServerInfo(server().address, 0);
+  const pending = fetchServerInfo(server().address);
   assert.equal(count(), "—");
   assert.equal(label(), "查询中");
   assert.equal(row().querySelector(".server-details").attributes.get("aria-busy"), "true");
@@ -270,7 +294,7 @@ for (const rejectOld of [false, true]) {
     query = () => old.promise;
     renderServers();
     query = () => latest.promise;
-    const pending = fetchServerInfo(server().address, 0);
+    const pending = fetchServerInfo(server().address);
     latest.resolve(status({ players: 6 }));
     await pending;
     assert.equal(count(), "6/8");
@@ -337,7 +361,7 @@ test("late map metadata does not replace metadata from a refreshed server query"
   const pendingName = originalMap.listeners.get("click")({ stopPropagation() {} });
   assert.equal(originalMap.textContent, "解析中...");
   query = async () => status({ map: "c2m1_highway" });
-  await fetchServerInfo(server().address, 0);
+  await fetchServerInfo(server().address);
   const currentMap = row().querySelector(".map-badge");
   oldMapName.resolve("Obsolete map title");
   await pendingName;
@@ -392,7 +416,7 @@ test("card click and keyboard open details while list mode preserves double-clic
   await settle();
 });
 
-test("search hides rows without changing weight order, operation targets or original menu indices", async () => {
+test("search hides rows without changing weight order or operation targets", async () => {
   const alpha = server({ name: "Alpha", weight: 10 });
   const bravo = server({ id: "bravo", address: "127.0.0.2:27015", name: "Bravo", weight: 30 });
   const another = server({ id: "alpha-two", address: "127.0.0.3:27015", name: "Alpha Two", weight: 0 });
@@ -414,7 +438,7 @@ test("search hides rows without changing weight order, operation targets or orig
   const visible = original[1];
   const more = visible.querySelector(".server-more-btn");
   more.listeners.get("click")({ stopPropagation() {} });
-  assert.equal(document.getElementById("global-dropdown").dataset.index, "1", "first visible result retains its original weighted index");
+  assert.equal(document.getElementById("global-dropdown").dataset.serverKey, "id:" + alpha.id);
   const connect = visible.querySelector(".connect-server-btn");
   connect.listeners.get("click")({ target: connect });
   await settle();
@@ -449,4 +473,150 @@ test("search matches live server names as queries finish and keeps no-match dist
   applyServerDisplayMode();
   assert.equal(item.classList.contains("hidden"), false);
   assert.equal(document.getElementById("server-search-input").value, "nightfall");
+});
+
+test.describe("favorite server display order", () => {
+  const alpha = server({ id: "a", name: "Alpha", weight: 20 });
+  const bravo = server({ id: "b", name: "Bravo", address: "127.0.0.2:27015", weight: 10 });
+  const rows = () => list.querySelectorAll("li.server-item");
+  const order = () => rows().map((item) => item.dataset.address);
+
+  async function showFavorites(servers) {
+    storage.servers = servers;
+    await initServerStorage();
+    renderServers();
+    await settle();
+  }
+
+  test.afterEach(() => setServerSort("weight"));
+
+  test("default and restored weight order is stable; sorting, filtering and changing views only move existing rows", async () => {
+    const yun = server({ id: "y", name: "云海", address: "127.0.0.3:27015", weight: 10 });
+    const an = server({ id: "n", name: "安庆", address: "127.0.0.4:27015", weight: 10 });
+    const favorites = [bravo, yun, an, alpha];
+    query = async (address) => status({ name: address === alpha.address ? "Zebra" : "Aardvark" });
+    await showFavorites(favorites);
+    const weighted = [alpha, bravo, yun, an].map((item) => item.address);
+    assert.deepEqual(order(), weighted);
+    const original = rows();
+    document.getElementById("server-search-input").value = "aardvark";
+    applyServerSearch();
+    setServerSort("name");
+    const sorted = order();
+    assert.ok(sorted.indexOf(alpha.address) < sorted.indexOf(bravo.address), "use favorite names, not reported names");
+    assert.ok(sorted.indexOf(an.address) < sorted.indexOf(yun.address), "Chinese names use pinyin rather than code points");
+    assert.deepEqual(getServers().map((item) => item.address), weighted);
+    config.serverDisplayMode = "card";
+    applyServerDisplayMode();
+    assert.deepEqual(order(), sorted);
+    const hidden = rows().filter((item) => item.classList.contains("hidden"));
+    assert.equal(hidden.length, 1);
+    assert.equal(hidden[0], original[0]);
+    assert.ok(rows().every((item) => original.includes(item) && item.tabIndex === 0));
+    document.getElementById("server-search-input").value = "";
+    applyServerSearch();
+    config.serverDisplayMode = "list";
+    applyServerDisplayMode();
+    assert.ok(rows().every((item) => !item.classList.contains("hidden") && item.tabIndex === -1));
+    setServerSort("players");
+    assert.deepEqual(order(), weighted, "equal populations retain canonical order even after name sorting");
+    setServerSort("name");
+    setServerSort("weight");
+    assert.deepEqual(order(), weighted);
+    assert.equal(queries.length, favorites.length);
+    assert.equal(playerQueries.length, 0);
+    assert.deepEqual(storage.servers, favorites);
+  });
+
+  test("players use the whole initial round, with stable ties, zero ahead of failure and no extra probes", async () => {
+    const offline = server({ id: "f", name: "Offline", address: "127.0.0.3:27015", weight: 40 });
+    const zero = server({ id: "z", name: "Zero", address: "127.0.0.4:27015", weight: 30 });
+    const favorites = [offline, zero, alpha, bravo];
+    const pending = new Map(favorites.map(({ address }) => [address, Promise.withResolvers()]));
+    query = (address) => pending.get(address).promise;
+    setServerSort("players");
+    await showFavorites(favorites);
+    pending.get(bravo.address).resolve(status({ players: 6 }));
+    pending.get(zero.address).resolve(status({ players: 0 }));
+    pending.get(offline.address).reject(new Error("offline"));
+    await settle();
+    assert.deepEqual(order(), favorites.map(({ address }) => address), "partial results do not move targets");
+    assert.equal(count(rows()[3]), "6/8", "population can update in place");
+    pending.get(alpha.address).resolve(status({ players: 6 }));
+    await settle();
+    assert.deepEqual(order(), [alpha.address, bravo.address, zero.address, offline.address]);
+    assert.deepEqual(queries, favorites.map(({ address }) => address));
+  });
+
+  test("an older round cannot delay or overwrite a newer sort, including when it finishes last", async () => {
+    const old = Promise.withResolvers();
+    query = (address) => address === alpha.address ? old.promise : status({ players: 1 });
+    await showFavorites([alpha, bravo]);
+    setServerSort("players");
+    query = async (address) => status({ players: address === alpha.address ? 2 : 5 });
+    await refreshAllServers();
+    assert.deepEqual(order(), [bravo.address, alpha.address]);
+    old.resolve(status({ players: 8 }));
+    await settle();
+    assert.deepEqual(order(), [bravo.address, alpha.address]);
+    assert.equal(count(rows()[1]), "2/8");
+    assert.equal(queries.length, 4);
+  });
+
+  test("a menu holds the current order until its action runs and deletion follows the selected favorite", async () => {
+    setupServerActionMenu();
+    await showFavorites([alpha, bravo]);
+    const a = Promise.withResolvers();
+    query = (address) => address === alpha.address ? a.promise : status({ players: 8 });
+    const round = refreshAllServers();
+    await settle();
+    setServerSort("players");
+    assert.deepEqual(order(), [alpha.address, bravo.address], "switching mid-refresh uses the last complete round");
+    row().querySelector(".server-more-btn").listeners.get("click")({ stopPropagation() {} });
+    a.resolve(status({ players: 1 }));
+    await round;
+    assert.deepEqual(order(), [alpha.address, bravo.address], "do not move the open menu's target");
+    document.getElementById("global-delete-server-btn").listeners.get("click")();
+    assert.deepEqual(order(), [bravo.address, alpha.address]);
+    storage.servers = [alpha, { ...bravo, weight: 50 }];
+    await initServerStorage();
+    await confirmAction();
+    assert.deepEqual(storage.servers.map((item) => item.id), [bravo.id]);
+  });
+
+  test("after A and B trade places during a refresh, an existing edit still saves A by identity", async () => {
+    setupServerActionMenu();
+    setupFormModalListeners();
+    await showFavorites([alpha, bravo]);
+    setServerSort("players");
+    assert.deepEqual(order(), [alpha.address, bravo.address]);
+    const a = Promise.withResolvers();
+    const b = Promise.withResolvers();
+    query = (address) => address === alpha.address ? a.promise : b.promise;
+    const round = refreshAllServers();
+    row().querySelector(".server-more-btn").listeners.get("click")({ stopPropagation() {} });
+    document.getElementById("global-edit-server-btn").listeners.get("click")();
+    const name = document.getElementById("form-server-name");
+    assert.equal(name.value, alpha.name);
+    name.value = "Edited Alpha";
+    b.resolve(status({ players: 8 }));
+    await settle();
+    assert.deepEqual(order(), [alpha.address, bravo.address]);
+    a.resolve(status({ players: 1 }));
+    await round;
+    assert.deepEqual(order(), [bravo.address, alpha.address]);
+    assert.deepEqual(getServers().map((item) => item.id), [alpha.id, bravo.id]);
+    assert.equal(queries.length, 4);
+
+    // A separate storage update also invalidates the original canonical index.
+    storage.servers = [alpha, { ...bravo, weight: 50 }];
+    await initServerStorage();
+    assert.deepEqual(getServers().map((item) => item.id), [bravo.id, alpha.id]);
+    await document.getElementById("save-server-form-btn").listeners.get("click")();
+    await settle();
+    assert.deepEqual(storage.servers.map(({ id, name, address }) => [id, name, address]), [
+      [bravo.id, bravo.name, bravo.address],
+      [alpha.id, "Edited Alpha", alpha.address],
+    ]);
+  });
 });
