@@ -1,5 +1,6 @@
 import { updateConfigCache } from "../../core/config.js";
 import { formatAPILineError } from "../../core/api-line.js";
+import { tryParseURL } from "../../core/utils.js";
 import { appendAPILineSettings } from "./api-line.js";
 import { appendDownloadLimitSettings } from "./download-limit.js";
 import { appendPreferredIPSettings } from "./preferred-ip.js";
@@ -141,7 +142,8 @@ export async function appendNetworkSettings(layout, deps) {
   }
   function readDraft() {
     const address = host.value.trim();
-    if (!address || /[\s@/?#\\]/.test(address) || (address.includes(":") && !URL.canParse("http://[" + address.replace(/^\[|\]$/g, "") + "]/"))) {
+    if (!address || /[\s@/?#\\]/.test(address) ||
+        (address.includes(":") && !tryParseURL("http://[" + address.replace(/^\[|\]$/g, "") + "]/"))) {
       report("请单独填写代理 IP 地址或主机名，不要包含协议、端口或凭据。", true);
       host.setAttribute("aria-invalid", "true");
       host.focus();

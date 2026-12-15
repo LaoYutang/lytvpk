@@ -623,7 +623,12 @@ async function initializeApp() {
     console.error("旧配置迁移失败，已保留旧浏览器存储数据:", error);
   }
 
-  setWorkshopImageBaseURL(await GetWorkshopImageBaseURL().catch(() => ""));
+  try {
+    setWorkshopImageBaseURL(await GetWorkshopImageBaseURL());
+  } catch {
+    // 图片服务不可用时清空会话地址，代理模式下不直连。
+    setWorkshopImageBaseURL("");
+  }
   await initConfig();
   applyConfigToAppState();
   await initServerStorage();
