@@ -280,6 +280,32 @@ test("one connection card keeps the direct choices and testing a draft never app
   assert.equal(genericSaves, 0);
 });
 
+test("proxy testing and saving validate IPv6 without URL.canParse", async (t) => {
+  const descriptor = Object.getOwnPropertyDescriptor(URL, "canParse");
+  delete URL.canParse;
+  t.after(() => { if (descriptor) Object.defineProperty(URL, "canParse", descriptor); });
+  const h = await mountNetwork();
+  await h.setEnabled(true);
+  h.port.value = "1080";
+  for (const address of ["2001:::1", "localhost:1080", "[::1]:1080"]) {
+    h.host.value = address;
+    await h.host.dispatch("input");
+    await h.test.click();
+    await h.form.dispatch("submit");
+    assert.equal(h.host.getAttribute("aria-invalid"), "true");
+  }
+  assert.deepEqual(h.tests, []);
+  assert.deepEqual(h.saves, []);
+  h.host.value = "2001:db8::1";
+  await h.host.dispatch("input");
+  await h.test.click();
+  assert.deepEqual(h.tests, [{ enabled: true, type: "http", host: "2001:db8::1", port: 1080 }]);
+  h.host.value = "[::1]";
+  await h.host.dispatch("input");
+  await h.form.dispatch("submit");
+  assert.deepEqual(h.saves, [{ enabled: true, type: "http", host: "[::1]", port: 1080 }]);
+});
+
 test("proxy test errors use one redacted error toast and restore the test button", async () => {
   updateConfigCache({ workshopProxy: { enabled: true, host: "localhost", port: 8080, type: "http" } });
   const pending = Promise.withResolvers();

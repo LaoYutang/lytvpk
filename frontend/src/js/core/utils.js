@@ -69,3 +69,12 @@ export function escapeHtml(text) {
   div.textContent = text;
   return div.innerHTML;
 }
+
+export function tryParseURL(value) {
+  if (!value) return null;
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
