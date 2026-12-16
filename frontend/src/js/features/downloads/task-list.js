@@ -31,6 +31,7 @@ const taskStore = createTaskListStore();
 const rowRecords = new WeakMap();
 const movementAnimations = new WeakMap();
 const taskListeners = new Set();
+const taskChangeListeners = new Set();
 let publishedTaskIds = "";
 let renderFrame = null;
 
@@ -66,6 +67,23 @@ export function subscribeToDownloadTasks(listener) {
   return () => taskListeners.delete(listener);
 }
 
+// The navigation count only tracks IDs. Update rows also need progress,
+// retry and pause changes even while the downloads page is hidden.
+export function subscribeToTaskChanges(listener) {
+  taskChangeListeners.add(listener);
+  return () => taskChangeListeners.delete(listener);
+}
+
+export function getUpdateTasks() {
+  // The task list is oldest-first. Prefer the latest attempt for each copy.
+  return taskStore.values().filter((task) => task.update_target).reverse();
+}
+
+function notifyTaskChange(task, previous) {
+  if (task && !task.update_target && task.status === previous?.status) return;
+  for (const listener of taskChangeListeners) listener(task, previous);
+}
+
 function publishTaskIds() {
   const ids = getTaskIds();
   const key = ids.join(",");
@@ -81,6 +99,7 @@ export function refreshTaskList() {
     if (taskStore.applySnapshot(tasks, token)) {
       publishTaskIds();
       flushTaskRender();
+      notifyTaskChange();
     }
   }).catch((err) => {
     console.error("Failed to refresh tasks:", err);
@@ -188,7 +207,7 @@ function createNode(tag, className = "", style = "") {
   return node;
 }
 
-function createTaskIcon(kind) {
+export function createTaskIcon(kind) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const attributes = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" };
   for (const [key, value] of Object.entries(attributes)) svg.setAttribute(key, value);
@@ -254,7 +273,7 @@ export function createTaskElement(task) {
   for (const [button, action] of [[pause, "pause"], [resume, "resume"]]) {
     button.addEventListener("click", async (event) => {
       event.stopPropagation();
-      await runTransferAction(record, action);
+      await runTransferAction(record.task, action);
     });
   }
   cancel.addEventListener("click", (event) => {
@@ -307,7 +326,8 @@ function patchTaskElement(row, task) {
   const labels = { pending: "排队中", selecting_ip: "优选线路中...", downloading: "下载中", pausing: "正在暂停...", cancelling: "正在取消...", failing: "正在结束...", paused: "已暂停", finalizing: "正在完成...", completed: "已完成", failed: "失败", cancelled: "已取消" };
   record.title.textContent = task.title || "";
   record.title.title = task.title || "";
-  record.filename.textContent = task.filename || "";
+  record.filename.textContent = task.update_target ? `MOD 更新 · ${task.update_target.path}` : task.filename || "";
+  if (task.update_target && task.status === "finalizing") labels.finalizing = "正在替换";
   record.status.textContent = labels[task.status] || task.status || "";
   record.status.style.color = colors[task.status] || "#666";
   record.fill.style.backgroundColor = colors[task.status] || "#ccc";
@@ -362,21 +382,38 @@ function patchTaskActions(record) {
   record.error.hidden = !record.error.textContent;
 }
 
-function setTaskPending(record, pending) {
+function setTaskPending(record, pending, task = record.task) {
   if (pending) {
-    pendingTaskActions.add(record.task.id);
-    record.actionError = "";
+    pendingTaskActions.add(task.id);
+    if (record) record.actionError = "";
   } else {
-    pendingTaskActions.delete(record.task.id);
+    pendingTaskActions.delete(task.id);
   }
-  patchTaskActions(record);
+  if (record) patchTaskActions(record);
   updateTaskGroups(taskStore.values(), selectedGroup, batchPending || pendingTaskActions.size > 0);
+  notifyTaskChange(task, task);
 }
 
-async function runTransferAction(record, action) {
-  const id = record.task.id;
-  if (isTaskBusy(record)) return;
-  setTaskPending(record, true);
+export function isTransferBusy(id) {
+  return batchPending || pendingTaskActions.has(id);
+}
+
+export async function controlUpdateTransfer(id, action) {
+  const task = taskStore.get(id);
+  if (!task?.update_target || isTransferBusy(id)) return;
+  if (action === "resume" ? task.status !== "paused" :
+    action !== "pause" || !["pending", "selecting_ip", "downloading"].includes(task.status)) return;
+  await runTransferAction(task, action);
+}
+
+async function runTransferAction(task, action) {
+  const id = task.id;
+  if (isTransferBusy(id)) return;
+  // The task can be controlled before the downloads page has rendered its row.
+  const markPending = (pending) => setTaskPending(
+    rowRecords.get(document.getElementById(`task-${id}`)), pending, task,
+  );
+  markPending(true);
   const paused = action === "pause";
   let confirmationOpen = false;
   try {
@@ -396,7 +433,7 @@ async function runTransferAction(record, action) {
             showError(`暂停下载失败: ${confirmErr}`);
           }
         }, false, "", () => {
-          setTaskPending(record, false);
+          markPending(false);
           void refreshTaskList();
         });
         confirmationOpen = true;
@@ -408,7 +445,7 @@ async function runTransferAction(record, action) {
     showError(`${paused ? "暂停" : "继续"}下载失败: ${err}`);
   } finally {
     if (!confirmationOpen) {
-      setTaskPending(record, false);
+      markPending(false);
       await refreshTaskList();
     }
   }
@@ -447,6 +484,7 @@ function setBatchPending(pending, ids) {
     patchTaskActions(record);
   }
   updateTaskGroups(taskStore.values(), selectedGroup, pending);
+  notifyTaskChange();
 }
 
 async function runBatchAction(action) {
@@ -593,6 +631,8 @@ function findDownloadedTaskFile(task) {
     if (file) return file;
   }
 
+  // Never apply a rename/tag operation to a different copy of the same ID.
+  if (task.update_target) return null;
   const workshopId = String(task.workshop_id || "").trim();
   if (workshopId && !workshopId.startsWith("direct-")) {
     const matches = files.filter((item) => String(item.workshopId || "") === workshopId);
@@ -634,6 +674,7 @@ export function updateTaskInList(task) {
   const row = document.getElementById(`task-${merged.id}`);
   if (row) patchTaskElement(row, merged);
   if (!row || previous?.status !== merged.status) queueTaskRender();
+  notifyTaskChange(merged, previous);
   if (merged.status === "completed" && previous?.status !== "completed") refreshFilesKeepFilter();
 }
 
@@ -642,6 +683,7 @@ export function updateTaskProgress(task) {
   if (previous && stoppedProgressStatuses.has(previous.status)) return;
   const merged = taskStore.upsert(task);
   if (!merged) return;
+  notifyTaskChange(merged, previous);
   if (!previous) publishTaskIds();
   const row = document.getElementById(`task-${merged.id}`);
   const record = row && rowRecords.get(row);
@@ -663,7 +705,7 @@ export function setupClearCompletedTasks() {
   }
 }
 
-function formatBytes(bytes, decimals = 2) {
+export function formatBytes(bytes, decimals = 2) {
   bytes = Math.max(0, Number(bytes) || 0);
   if (bytes === 0) return "0 Bytes";
   const k = 1024;

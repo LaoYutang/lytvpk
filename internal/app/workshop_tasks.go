@@ -122,15 +122,28 @@ func (a *App) finishDownloadRun(task *DownloadTask, completed bool) bool {
 			}
 		}
 	}
+	if task.UpdateTarget != nil && (task.Status == "completed" || task.Status == "failed") {
+		task.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	finished := *task
 	taskManager.mu.Unlock()
+	if finished.UpdateTarget != nil {
+		if err := a.recordModUpdateResult(finished); err != nil {
+			taskManager.mu.Lock()
+			task.Notice = "保存 MOD 更新记录失败：" + err.Error()
+			taskManager.mu.Unlock()
+		}
+	}
 	// The exit flush must not overtake a worker's final checkpoint.
 	if a.configDir != "" {
 		if err := a.persistDownloadTasksNowLocked(); err != nil {
 			log.Printf("保存下载任务记录失败: %v", err)
 		}
 	}
-	a.downloadPersistMu.Unlock()
+	// A retry reuses this ID. Publish the terminal result before allowing
+	// another operation to replace its state with a fresh pending attempt.
 	a.notifyDownloadTask("task_updated", task)
+	a.downloadPersistMu.Unlock()
 	return waiting
 }
 
@@ -142,6 +155,9 @@ func (a *App) beginDownloadFinalizing(ctx context.Context, task *DownloadTask) b
 	}
 	task.Status = "finalizing"
 	task.Speed = ""
+	if task.UpdateTarget != nil {
+		task.Progress = 100
+	}
 	taskManager.mu.Unlock()
 	a.emitDownloadTaskEvent("task_updated", task)
 	return true
@@ -165,10 +181,27 @@ func (a *App) GetDownloadTasks() []*DownloadTask {
 // ClearCompletedTasks removes completed and failed tasks
 func (a *App) ClearCompletedTasks() {
 	a.downloadPersistMu.Lock()
+	// Do not erase the only copy of an update result if the independent
+	// history could not be saved. A metadata-only retry also needs its task.
+	retain := make(map[string]string)
+	for _, task := range a.GetDownloadTasks() {
+		if task.UpdateTarget == nil || task.FinishedAt == "" {
+			continue
+		}
+		if err := a.recordModUpdateResult(*task); err != nil {
+			retain[task.ID] = "保存 MOD 更新记录失败：" + err.Error()
+		} else if task.pendingMeta != nil {
+			retain[task.ID] = "文件已替换，请重试保存工坊信息"
+		}
+	}
 	taskManager.mu.Lock()
 
 	for id, t := range taskManager.tasks {
 		if t.Status == "completed" || t.Status == "failed" || t.Status == "cancelled" {
+			if message := retain[id]; message != "" {
+				t.Notice = message
+				continue
+			}
 			if t.transfer != nil {
 				if _, available := validPersistedDownloadRoot(t.rootDir); !available {
 					log.Printf("原下载目录不可用，保留任务供稍后清理: %s", t.ID)

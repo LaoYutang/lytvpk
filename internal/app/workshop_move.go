@@ -112,13 +112,16 @@ func (a *App) MoveWorkshopFilesToAddons(filePaths []string) (WorkshopTransferRes
 
 		item.Status = workshopTransferStatusSuccess
 		result.SuccessCount++
+		// A sidecar move failure must not fall through to a fresh metadata
+		// write over an existing destination.
+		needsMeta := metaEnabled && !item.MetaSaved && len(item.Warnings) == 0
 		a.emitWorkshopTransferProgress(completed, result.EligibleCount, item.Name, "thumbnail", "正在移动缩略图")
 		item.Warnings = append(item.Warnings, moveWorkshopThumbnails(item.SourcePath, item.TargetPath)...)
 		result.WarningCount += len(item.Warnings)
 		result.Items = append(result.Items, item)
 		itemIndex := len(result.Items) - 1
 
-		if !metaEnabled {
+		if !needsMeta {
 			completed++
 			a.emitWorkshopTransferProgress(completed, result.EligibleCount, item.Name, "completed", "转移完成")
 			continue
@@ -192,6 +195,20 @@ func (a *App) moveWorkshopVPKToAddons(filePath string) (WorkshopTransferItemResu
 
 	if err := os.Rename(cache.File.Path, newPath); err != nil {
 		return item, true, err
+	}
+
+	// Moving an existing installation must not reset its download date.
+	// Only Steam copies without a usable sidecar need a fresh detail lookup.
+	if meta, err := LoadWorkshopMeta(filePath); err == nil && meta != nil &&
+		meta.WorkshopID == cache.File.WorkshopID && protocol.IsValidWorkshopID(meta.WorkshopID) {
+		if _, ok := modUpdateBaseline(meta); ok {
+			if err := moveFile(GetMetaFilePath(filePath), GetMetaFilePath(newPath)); err != nil {
+				item.Warnings = append(item.Warnings, fmt.Sprintf("移动工坊信息失败: %v", err))
+			} else {
+				item.MetaSaved = true
+				a.moveModUpdateIgnore(filePath, newPath)
+			}
+		}
 	}
 
 	cache.File.Path = newPath
@@ -322,6 +339,7 @@ func (a *App) applyWorkshopMetaToCache(filePath string, meta WorkshopMeta) {
 	}
 	cache.File.WorkshopID = meta.WorkshopID
 	cache.MetaWorkshopID = meta.WorkshopID
+	cache.updateTarget = pendingModUpdate(filePath, &meta)
 	if metaInfo != nil {
 		cache.MetaModTime = metaInfo.ModTime()
 		cache.MetaSize = metaInfo.Size()

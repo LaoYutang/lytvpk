@@ -273,7 +273,7 @@ func TestDownloadPersistenceChunkRestartKeepsCompletedBlocks(t *testing.T) {
 	secondStarted := make(chan struct{})
 	secondClosed := make(chan struct{})
 	releaseSecond := make(chan struct{})
-	t.Cleanup(func() { close(releaseSecond) })
+	rootDir, configDir := t.TempDir(), t.TempDir()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", etag)
 		if r.Method == http.MethodHead {
@@ -314,7 +314,9 @@ func TestDownloadPersistenceChunkRestartKeepsCompletedBlocks(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	rootDir, configDir := t.TempDir(), t.TempDir()
+	// Cleanup runs in reverse. Release the held request before Server.Close
+	// waits on its handler, even when an earlier checkpoint assertion fails.
+	t.Cleanup(func() { close(releaseSecond) })
 	app := newPersistentDownloadTestApp(rootDir, configDir)
 	id := app.StartDownloadTask(WorkshopFileDetails{
 		PublishedFileId: "987654321", Filename: "mod.vpk", FileUrl: server.URL + "/chunk.vpk",

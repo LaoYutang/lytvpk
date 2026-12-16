@@ -145,12 +145,13 @@ func (a *App) RetryFailedDownloadTasks(ids []string) (DownloadBatchResult, error
 
 func (a *App) restartDownloads(ids []string, mode downloadRestartMode) (DownloadBatchResult, error) {
 	var result DownloadBatchResult
+	updates := a.resolveModUpdateRestarts(ids, mode)
 	a.downloadExitMu.Lock()
 	if a.downloadExitRequested {
 		a.downloadExitMu.Unlock()
 		return result, fmt.Errorf("程序正在保存任务并退出，无法启动下载")
 	}
-	changed := a.prepareDownloadRestarts(ids, mode, &result)
+	changed := a.prepareDownloadRestarts(ids, mode, &result, updates)
 	a.downloadExitMu.Unlock()
 
 	for _, task := range changed {
@@ -165,7 +166,7 @@ func (a *App) restartDownloads(ids []string, mode downloadRestartMode) (Download
 // The exit gate and persistence lock exclude other admissions, cancellation,
 // worker finalization and history cleanup. Save one snapshot for the whole
 // batch, then append the successful attempts to the existing FIFO together.
-func (a *App) prepareDownloadRestarts(ids []string, mode downloadRestartMode, result *DownloadBatchResult) []*DownloadTask {
+func (a *App) prepareDownloadRestarts(ids []string, mode downloadRestartMode, result *DownloadBatchResult, updates map[string]modUpdateRestart) []*DownloadTask {
 	a.downloadPersistMu.Lock()
 	defer a.downloadPersistMu.Unlock()
 	a.mu.RLock()
@@ -182,7 +183,12 @@ func (a *App) prepareDownloadRestarts(ids []string, mode downloadRestartMode, re
 	slices.SortFunc(tasks, compareDownloadCreation)
 	ready := tasks[:0]
 	for _, task := range tasks {
-		if err := prepareDownloadRestart(restarts[task.ID], a.rootDir, mode != resumePaused); err != nil {
+		next := restarts[task.ID]
+		err := a.checkUpdateRestartLocked(next, mode, updates[task.ID], ready)
+		if err == nil {
+			err = prepareDownloadRestart(next, a.rootDir, mode != resumePaused)
+		}
+		if err != nil {
 			delete(restarts, task.ID)
 			result.Failures = append(result.Failures, DownloadBatchFailure{ID: task.ID, Error: err.Error()})
 			continue

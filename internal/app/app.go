@@ -57,7 +57,8 @@ type VPKFileCache struct {
 	ImageModTime   time.Time // 外部图片修改时间
 	MetaModTime    time.Time // meta文件修改时间
 	MetaSize       int64
-	MetaWorkshopID string // 原始 meta 身份；与文件名/URL 后备身份分开缓存
+	MetaWorkshopID string          // 原始 meta 身份；与文件名/URL 后备身份分开缓存
+	updateTarget   ModUpdateTarget // 未应用开关和忽略偏好前的待更新版本
 	CachedAt       time.Time
 	mcpIdentity    string
 }
@@ -89,6 +90,8 @@ type App struct {
 	singletonMgr           *SingletonManager // 单例管理器
 	serverStorageMu        sync.Mutex
 	workshopHistoryMu      sync.Mutex
+	modUpdateStoreMu       sync.Mutex
+	modUpdateCheck         *modUpdateRun // mu 保护当前目录、线路和开关下共享的检测
 	snapshotMu             sync.Mutex
 	pendingRestorePlan     *snapshotPendingRestorePlan
 	mcpMu                  sync.Mutex

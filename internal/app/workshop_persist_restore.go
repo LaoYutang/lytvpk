@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 )
 
 var persistedDownloadIDPattern = regexp.MustCompile(`^[0-9]+-[0-9]+$`)
@@ -42,6 +43,16 @@ func (a *App) loadDownloadTasks() error {
 		task.cancelFunc = nil
 		task.transfer = nil
 		task.Speed = ""
+		task.pendingMeta = record.PendingMeta
+		if task.UpdateTarget != nil || task.UpdateAttempt != 0 || task.pendingMeta != nil {
+			if !validUpdateTask(&task) {
+				// Keep an explicit, unusable update marker even when the target
+				// is missing. A retry must never fall back to ordinary installation.
+				task.UpdateTarget = &ModUpdateTarget{}
+				task.Status, task.Error, task.FinishedAt = "failed", "更新任务目标无效，请重新检测", ""
+				task.pendingMeta = nil
+			}
+		}
 		switch task.Status {
 		case "pending", "selecting_ip", "downloading", "pausing", "paused":
 			task.Status = "paused"
@@ -101,6 +112,14 @@ func (a *App) loadDownloadTasks() error {
 			// Once it returns, retry or clear can safely remove the old temp.
 			if path, valid := expectedPersistedDownloadTempPath(root, task.ID, record.Transfer); valid {
 				task.transfer = &downloadTransferState{mode: record.Transfer.Mode, tempPath: path}
+			}
+		}
+		if task.UpdateTarget != nil && validUpdateTask(&task) && (task.Status == "completed" || task.Status == "failed") {
+			if record.Task.Status == "finalizing" || record.Task.Status == "failing" {
+				task.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			}
+			if err := a.recordModUpdateResult(task); err != nil {
+				task.Notice = "补记 MOD 更新记录失败：" + err.Error()
 			}
 		}
 		restored[task.ID] = &task

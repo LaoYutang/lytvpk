@@ -33,6 +33,7 @@ func (a *App) SetRootDirectory(path string) error {
 	path = filepath.Clean(path)
 	if a.rootDir != path {
 		a.rootDir = path
+		a.modUpdateCheck = nil
 		a.vpkCache.Clear()
 	}
 	return nil
@@ -148,6 +149,7 @@ func (a *App) ScanVPKFiles() error {
 		}
 		a.vpkCache.Store(path, cache)
 	}
+	a.refreshModUpdateFlagsLocked()
 	return submitErr
 }
 
@@ -219,6 +221,10 @@ func (a *App) processVPKFileWithCache(filePath string) {
 		return
 	}
 	a.vpkCache.Store(filePath, cache)
+	if cache.File.HasUpdate {
+		store, _ := a.readModUpdateStore()
+		cache.File.HasUpdate = !store.ignored(cache.updateTarget)
+	}
 }
 
 func scanVPKFile(filePath string, options vpkScanOptions, cached *VPKFileCache) (*VPKFileCache, error) {
@@ -264,6 +270,7 @@ func scanVPKFile(filePath string, options vpkScanOptions, cached *VPKFileCache) 
 			cache.File.Path = filePath // 更新路径（处理移动情况）
 
 			cache.File.WorkshopID = resolveLocalWorkshopID(options.rootDir, filePath, cache.MetaWorkshopID, cache.File.AddonURL0)
+			cache.File.HasUpdate = options.metaEnabled && options.updateCheckEnabled && cache.updateTarget.Version != ""
 			return cache, nil
 		}
 
@@ -286,6 +293,7 @@ func scanVPKFile(filePath string, options vpkScanOptions, cached *VPKFileCache) 
 
 	// Read identity even when title/author overrides and meta writes are disabled.
 	var metaWorkshopID string
+	var updateTarget ModUpdateTarget
 	if meta, err := LoadWorkshopMeta(filePath); meta != nil && err == nil {
 		metaWorkshopID = meta.WorkshopID
 		if options.metaEnabled {
@@ -298,12 +306,9 @@ func scanVPKFile(filePath string, options vpkScanOptions, cached *VPKFileCache) 
 			if meta.Description != "" {
 				vpkFile.Desc = meta.Description
 			}
-			if options.updateCheckEnabled && meta.TimeUpdated != "" && meta.DownloadedAt != "" {
-				timeUpdated, tErr := time.Parse(time.RFC3339, meta.TimeUpdated)
-				downloadedAt, dErr := time.Parse(time.RFC3339, meta.DownloadedAt)
-				if tErr == nil && dErr == nil && timeUpdated.After(downloadedAt) {
-					vpkFile.HasUpdate = true
-				}
+			if protocol.IsValidWorkshopID(meta.WorkshopID) {
+				updateTarget = pendingModUpdate(filePath, meta)
+				vpkFile.HasUpdate = options.updateCheckEnabled && updateTarget.Version != ""
 			}
 		}
 	}
@@ -318,6 +323,7 @@ func scanVPKFile(filePath string, options vpkScanOptions, cached *VPKFileCache) 
 		MetaModTime:    metaModTime,
 		MetaSize:       metaSize,
 		MetaWorkshopID: metaWorkshopID,
+		updateTarget:   updateTarget,
 		CachedAt:       time.Now(),
 		mcpIdentity:    rand.Text(),
 	}

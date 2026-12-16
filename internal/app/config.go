@@ -630,6 +630,10 @@ func (a *App) SetWorkshopMetaEnabled(enabled bool) {
 	defer a.vpkScanMu.Unlock()
 	a.mu.Lock()
 	a.workshopMetaEnabled = enabled
+	a.modUpdateCheck = nil
+	if !enabled {
+		a.workshopUpdateCheckEnabled = false
+	}
 	a.mu.Unlock()
 
 	// 保存配置
@@ -713,16 +717,21 @@ func (a *App) GetWorkshopBrowserTarget() string {
 // SetWorkshopUpdateCheckEnabled 开启/关闭工坊Mod更新检测
 func (a *App) SetWorkshopUpdateCheckEnabled(enabled bool) {
 	a.mu.Lock()
+	enabled = enabled && a.workshopMetaEnabled
+	changed := enabled != a.workshopUpdateCheckEnabled
 	a.workshopUpdateCheckEnabled = enabled
-	metaEnabled := a.workshopMetaEnabled
+	if changed {
+		a.modUpdateCheck = nil
+		a.refreshModUpdateFlagsLocked()
+	}
 	a.mu.Unlock()
 
 	// 保存配置
 	a.saveConfig()
 
 	// 如果开启，立即触发一次检测
-	if enabled && metaEnabled {
-		go a.runModUpdateCheck(true)
+	if enabled && changed {
+		a.startModUpdateCheck()
 	}
 }
 

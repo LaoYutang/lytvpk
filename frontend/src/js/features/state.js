@@ -34,6 +34,7 @@ export const appState = {
   ctrlClickSelectionEnabled: getConfig().ctrlClickSelectionEnabled || false,
   filterLayoutMode: getConfig().filterLayoutMode || "compact",
   workshopUpdateCheckEnabled: false,
+  modUpdates: { snapshot: null, pending: new Set(), labels: new Map(), loading: false, clearing: false, error: "" },
 };
 
 export function applyConfigToAppState(config = getConfig()) {

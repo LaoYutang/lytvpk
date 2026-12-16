@@ -27,10 +27,11 @@ type persistedDownloadTransfer struct {
 }
 
 type persistedDownloadTask struct {
-	Task     DownloadTask               `json:"task"`
-	RootDir  string                     `json:"root_dir"`
-	Policy   workshopDownloadPolicy     `json:"workshop_download_policy,omitempty"`
-	Transfer *persistedDownloadTransfer `json:"transfer,omitempty"`
+	Task        DownloadTask               `json:"task"`
+	RootDir     string                     `json:"root_dir"`
+	Policy      workshopDownloadPolicy     `json:"workshop_download_policy,omitempty"`
+	Transfer    *persistedDownloadTransfer `json:"transfer,omitempty"`
+	PendingMeta *pendingUpdateMeta         `json:"pending_update_meta,omitempty"`
 }
 
 type persistedDownloadTaskStore struct {
@@ -38,9 +39,9 @@ type persistedDownloadTaskStore struct {
 	Tasks   []persistedDownloadTask `json:"tasks"`
 }
 
-// Serializes writes in this process. Callers must snapshot the task map before
-// invoking writeDownloadTaskStore, without holding taskManager.mu.
-var downloadTaskStoreWriteMu sync.Mutex
+// Serialize access to the snapshot. On Windows an open reader can prevent
+// replacement by the checkpoint writer. Snapshot tasks before taking this lock.
+var downloadTaskStoreMu sync.Mutex
 
 func (a *App) downloadTaskStorePath() string {
 	if a.configDir == "" {
@@ -54,7 +55,9 @@ func (a *App) readDownloadTaskStore() ([]persistedDownloadTask, error) {
 	if path == "" {
 		return []persistedDownloadTask{}, nil
 	}
+	downloadTaskStoreMu.Lock()
 	data, err := os.ReadFile(path)
+	downloadTaskStoreMu.Unlock()
 	if errors.Is(err, os.ErrNotExist) {
 		return []persistedDownloadTask{}, nil
 	}
@@ -88,8 +91,8 @@ func (a *App) writeDownloadTaskStore(tasks []persistedDownloadTask) error {
 		return fmt.Errorf("encode download tasks: %w", err)
 	}
 
-	downloadTaskStoreWriteMu.Lock()
-	defer downloadTaskStoreWriteMu.Unlock()
+	downloadTaskStoreMu.Lock()
+	defer downloadTaskStoreMu.Unlock()
 	if err := os.MkdirAll(a.configDir, 0700); err != nil {
 		return fmt.Errorf("create download task directory: %w", err)
 	}
