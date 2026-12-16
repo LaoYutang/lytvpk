@@ -84,9 +84,8 @@ import {
   initWatchLaterStorage,
 } from "./workshop/workshop-browser.js";
 import { showError, showNotification, handleError } from "../core/toast.js";
-import { getWorkshopRoute, isCurrentWorkshopRoute, setWorkshopImageBaseURL } from "../core/workshop-connection.js";
-import { showWorkshopRequestError } from "./workshop/request-error.js";
-import { showWorkshopUpdateResult } from "./update/workshop-check.js";
+import { setWorkshopImageBaseURL } from "../core/workshop-connection.js";
+import { createModUpdates } from "./update/mod-updates.js";
 import { appState, applyConfigToAppState } from "./state.js";
 import { renderFileList } from "./file-list/render.js";
 import {
@@ -222,7 +221,6 @@ import {
   FetchWorkshopDetail,
   TranslateWorkshopDescription,
   GetAppVersion,
-  CheckModUpdates,
   GetServerStorage,
   SaveServerStorage,
   AddFavoriteServers,
@@ -371,6 +369,8 @@ configureDropImport({
   InspectDroppedFolders,
 });
 
+const modUpdates = createModUpdates();
+
 configureSettings({
   appState,
   getConfig,
@@ -414,7 +414,7 @@ configureSettings({
   SetWorkshopTranslateCustomBaseURL,
   SetWorkshopTranslateCustomModelId,
   SetWorkshopTranslateCustomAPIKey,
-  CheckModUpdates,
+  modUpdates,
   EventsOn,
   switchAppPage,
 });
@@ -447,73 +447,6 @@ document.addEventListener("DOMContentLoaded", function () {
     showError("应用初始化失败: " + error);
   });
 });
-
-const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000; // 24小时
-
-let _updateCheckTimer = null;
-let _updateCheckPending = false;
-
-async function runScheduledWorkshopUpdateCheck() {
-  const isEnabled = () => {
-    const config = getConfig();
-    return config.workshopUpdateCheckEnabled === true && config.workshopMetaEnabled === true;
-  };
-  if (_updateCheckPending || !isEnabled()) return;
-  _updateCheckPending = true;
-  const snapshot = getWorkshopRoute();
-  const line = snapshot.line;
-  try {
-    const result = await CheckModUpdates();
-    if (!isCurrentWorkshopRoute(snapshot) || !isEnabled()) return;
-    if (!showWorkshopUpdateResult(result, { line, onRetry: runScheduledWorkshopUpdateCheck, notify: showNotification })) return;
-    const nextConfig = getConfig();
-    nextConfig.lastUpdateCheckTime = String(Date.now());
-    saveConfig(nextConfig);
-  } catch (err) {
-    if (!isCurrentWorkshopRoute(snapshot) || !isEnabled()) return;
-    showWorkshopRequestError({
-      title: "更新检查未完成",
-      error: err,
-      line,
-      fallback: "未能取得工坊更新检查结果，请重新检查。",
-      retryLabel: "重新检查",
-      retryHint: "可以点击“重新检查”再次检查，或在设置中切换线路后重试。",
-      onRetry: runScheduledWorkshopUpdateCheck,
-    });
-  } finally {
-    _updateCheckPending = false;
-  }
-}
-
-async function initUpdateCheck() {
-  try {
-    const updateCheckEnabled = await GetWorkshopUpdateCheckEnabled();
-    appState.workshopUpdateCheckEnabled = updateCheckEnabled;
-    if (!updateCheckEnabled) return;
-
-    const config = getConfig();
-    const lastCheck = config.lastUpdateCheckTime;
-    const now = Date.now();
-    if (!lastCheck || now - Number(lastCheck) >= UPDATE_CHECK_INTERVAL) {
-      // 延迟30秒后首次检测，避免和IP优选等其他启动任务冲突
-      setTimeout(runScheduledWorkshopUpdateCheck, 30000);
-    }
-
-    // 每小时检查一次是否超过24小时
-    if (_updateCheckTimer) clearInterval(_updateCheckTimer);
-    _updateCheckTimer = setInterval(
-      async () => {
-        const last = getConfig().lastUpdateCheckTime;
-        if (!last || Date.now() - Number(last) >= UPDATE_CHECK_INTERVAL) {
-          await runScheduledWorkshopUpdateCheck();
-        }
-      },
-      60 * 60 * 1000
-    );
-  } catch (err) {
-    console.warn("更新检测初始化失败:", err);
-  }
-}
 
 function setupFileDropGuards() {
   if (fileDropGuardsConfigured) return;
@@ -637,6 +570,7 @@ async function initializeApp() {
   initTheme();
   initAppShell();
   initDownloadsPage();
+  modUpdates.init();
   setupThemeToggle();
   setupPageChangeListeners();
   setupSettingsAndAboutListeners();
@@ -651,7 +585,6 @@ async function initializeApp() {
     await initWorkshopState();
   }
   initBoxSelection();
-  initUpdateCheck();
   await initProblemModScanAutoRestore();
 
   if (!window._ipEventsRegistered) {
@@ -785,7 +718,7 @@ function setupEventListeners() {
   setupBatchActionEvents();
 
   // 文件列表事件委托
-  setupFileListEventDelegation();
+  setupFileListEventDelegation(modUpdates.open);
 
   // 标签模态框事件
   setupTagModalListeners();
@@ -1320,12 +1253,7 @@ function setupWailsEvents() {
   });
 
   // 监听Mod更新检测事件
-  EventsOn("mod_update_check_complete", (result, fromSetting) => {
-    refreshFilesKeepFilter();
-    if (fromSetting && result?.line === getWorkshopRoute().line) {
-      showWorkshopUpdateResult(result, { line: result.line, onRetry: runScheduledWorkshopUpdateCheck, notify: showNotification });
-    }
-  });
+  EventsOn("mod_update_check_complete", modUpdates.onCheckComplete);
 }
 
 // 暴露给全局使用，以便在 onclick 中调用

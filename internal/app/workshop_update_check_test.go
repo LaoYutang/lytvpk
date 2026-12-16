@@ -77,7 +77,7 @@ func TestWorkshopUpdateCheckKeepsSuccessAndReportsFailures(t *testing.T) {
 	var calls atomic.Int32
 	setAPIRequestTestTransport(operation, workshopRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		n := calls.Add(1)
-		want := []string{"17", "18", "19", "20", "22"}
+		want := []string{"17", "18", "19", "20", "21", "22"}
 		if n == 2 {
 			want = []string{"18", "19", "20", "22"}
 		}
@@ -92,6 +92,7 @@ func TestWorkshopUpdateCheckKeepsSuccessAndReportsFailures(t *testing.T) {
 			{"publishedfileid":"20","result":1,"time_updated":1700000000},
 			{"publishedfileid":"19","result":15},
 			{"publishedfileid":"18","result":9,"time_updated":1900000000},
+			{"publishedfileid":"21","result":1,"time_updated":1700000000},
 			{"publishedfileid":"20","result":9},
 			{"publishedfileid":"17","result":1,"time_updated":"1700000000"},
 			{"publishedfileid":"999","result":9}
@@ -261,7 +262,8 @@ func TestWorkshopUpdateCheckCancellationIncludesUnsubmittedItems(t *testing.T) {
 	cancel()
 	select {
 	case result := <-finished:
-		if result.FailedCount != 401 || result.TotalUpdates != 1 || result.NewDetected != 0 || !strings.Contains(result.FirstError, "请求已取消") || calls.Load() != 4 {
+		// The previously confirmed copy is now also checked for a later revision.
+		if result.FailedCount != 402 || result.TotalUpdates != 1 || result.NewDetected != 0 || !strings.Contains(result.FirstError, "请求已取消") || calls.Load() != 4 {
 			t.Fatalf("cancellation lost unfinished items or confirmed result: %+v, requests=%d", result, calls.Load())
 		}
 	case <-time.After(5 * time.Second):

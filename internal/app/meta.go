@@ -15,14 +15,16 @@ var workshopMetaMu sync.RWMutex
 
 // WorkshopMeta 存储工坊文件的元数据
 type WorkshopMeta struct {
-	WorkshopID   string `json:"workshop_id"`
-	Title        string `json:"title"`
-	Author       string `json:"author"`
-	Description  string `json:"description"`
-	PreviewURL   string `json:"preview_url"`
-	FileURL      string `json:"file_url"`
-	DownloadedAt string `json:"downloaded_at"`
-	TimeUpdated  string `json:"time_updated"` // 远端最后更新时间（RFC3339）
+	WorkshopID           string `json:"workshop_id"`
+	Title                string `json:"title"`
+	Author               string `json:"author"`
+	Description          string `json:"description"`
+	PreviewURL           string `json:"preview_url"`
+	FileURL              string `json:"file_url"`
+	DownloadedAt         string `json:"downloaded_at"`
+	TimeUpdated          string `json:"time_updated"`                     // 远端最后更新时间（RFC3339）
+	InstalledTimeUpdated string `json:"installed_time_updated,omitempty"` // 已确认安装的工坊版本
+	Unavailable          bool   `json:"unavailable,omitempty"`            // 已失效的待更新项，后续检查仍会复查
 }
 
 // GetMetaFilePath 根据VPK路径计算对应的.meta文件路径
@@ -78,15 +80,15 @@ func writeWorkshopMetaFile(filePath string, meta WorkshopMeta) error {
 
 func writeWorkshopMetaFileWithReplace(filePath string, meta WorkshopMeta, replace bool) error {
 	metaPath := GetMetaFilePath(filePath)
+	if replace {
+		return replaceModJSONFile(metaPath, meta)
+	}
 
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	if replace {
-		return os.WriteFile(metaPath, data, 0644)
-	}
 	out, err := openWorkshopDownloadSidecar(metaPath, false)
 	if err != nil {
 		return err

@@ -698,6 +698,13 @@ export function closeFilterMenus(exceptMenu = null) {
   });
 }
 
+const scanListeners = new Set();
+
+export function subscribeToFileScans(listener) {
+  scanListeners.add(listener);
+  return () => scanListeners.delete(listener);
+}
+
 const fileScanCoordinator = createFileScanCoordinator({
   getDirectory: () => appState.currentDirectory,
   async load(directory, isCurrent) {
@@ -748,6 +755,7 @@ const fileScanCoordinator = createFileScanCoordinator({
   },
   onState(status, files) {
     setWorkshopInstallationState(appState, status, files);
+    for (const listener of scanListeners) listener(status);
     if (status === "loading") {
       searchSequence++;
       appState.isLoading = true;

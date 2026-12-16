@@ -54,23 +54,27 @@ type WorkshopDetailsResult struct {
 }
 
 type DownloadTask struct {
-	ID             string             `json:"id"`
-	WorkshopID     string             `json:"workshop_id"`
-	Title          string             `json:"title"`
-	Filename       string             `json:"filename"`
-	FilePath       string             `json:"file_path"`
-	PreviewUrl     string             `json:"preview_url"`
-	FileUrl        string             `json:"file_url"` // Added for retry
-	UseOptimizedIP bool               `json:"use_optimized_ip"`
-	Status         string             `json:"status"` // pending, downloading, pausing, paused, finalizing, completed, failed, cancelled
-	Progress       int                `json:"progress"`
-	TotalSize      int64              `json:"total_size"`
-	DownloadedSize int64              `json:"downloaded_size"`
-	Speed          string             `json:"speed"`
-	Error          string             `json:"error"`
-	Notice         string             `json:"notice,omitempty"`
-	Description    string             `json:"description"`
-	CreatedAt      string             `json:"created_at"`
+	ID             string           `json:"id"`
+	WorkshopID     string           `json:"workshop_id"`
+	Title          string           `json:"title"`
+	Filename       string           `json:"filename"`
+	FilePath       string           `json:"file_path"`
+	PreviewUrl     string           `json:"preview_url"`
+	FileUrl        string           `json:"file_url"` // Added for retry
+	UseOptimizedIP bool             `json:"use_optimized_ip"`
+	Status         string           `json:"status"` // pending, downloading, pausing, paused, finalizing, completed, failed, cancelled
+	Progress       int              `json:"progress"`
+	TotalSize      int64            `json:"total_size"`
+	DownloadedSize int64            `json:"downloaded_size"`
+	Speed          string           `json:"speed"`
+	Error          string           `json:"error"`
+	Notice         string           `json:"notice,omitempty"`
+	Description    string           `json:"description"`
+	CreatedAt      string           `json:"created_at"`
+	UpdateTarget   *ModUpdateTarget `json:"update_target,omitempty"`
+	UpdateAttempt  int              `json:"update_attempt,omitempty"`
+	FinishedAt     string           `json:"finished_at,omitempty"`
+	pendingMeta    *pendingUpdateMeta
 	cancelFunc     context.CancelFunc `json:"-"`
 	attempt        uint64             // session-only, invalidates confirmations after a restart
 	queued         *list.Element
@@ -292,6 +296,11 @@ func prepareDownloadRestart(next *DownloadTask, currentRoot string, retry bool) 
 }
 
 func (m *TaskManager) enqueueRestartLocked(task, next *DownloadTask) {
+	if next.UpdateTarget != nil {
+		task.UpdateAttempt, task.FinishedAt = next.UpdateAttempt, next.FinishedAt
+		task.FileUrl, task.PreviewUrl, task.TotalSize = next.FileUrl, next.PreviewUrl, next.TotalSize
+		task.Title, task.Description = next.Title, next.Description
+	}
 	task.transfer = next.transfer
 	if task.transfer != nil {
 		// A saved ETag cannot confirm a new response before it arrives.

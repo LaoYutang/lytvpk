@@ -1,35 +1,35 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import vm from 'node:vm';
 import test from 'node:test';
 import { setAPILineState } from '../src/js/core/api-line.js';
-import { getWorkshopRoute, isCurrentWorkshopRoute } from '../src/js/core/workshop-connection.js';
-
-const settings = await readFile(new URL('../src/js/features/settings/settings-page.js', import.meta.url), 'utf8');
-const runtime = await readFile(new URL('../src/js/features/app-runtime.js', import.meta.url), 'utf8');
-const feedback = await readFile(new URL('../src/js/features/update/workshop-check.js', import.meta.url), 'utf8');
-// Execute the actual production blocks with local bridge and DOM fixtures.
-const manualSource = settings.slice(settings.lastIndexOf('  const manualCheckBtn = document.getElementById("settings-manual-check-btn");'), settings.indexOf('\n  document.querySelectorAll(\'input[name="settings-browser-target"]\')'));
-const scheduledSource = runtime.slice(runtime.indexOf('let _updateCheckPending = false;'), runtime.indexOf('\nasync function initUpdateCheck()'));
+import { createWorkshopChecks } from '../src/js/features/update/workshop-check.js';
 
 function harness(mode) {
-  const notices = [], notifications = [], saved = [];
+  const notices = [], notifications = [], opened = [], saved = [];
   const config = { lastUpdateCheckTime: 'preserved', workshopUpdateCheckEnabled: true, workshopMetaEnabled: true };
-  const button = { childNodes: [{ textContent: '立即触发检测' }], isConnected: true, disabled: false, style: {}, replaceChildren(...nodes) { this.childNodes = nodes; }, addEventListener() {} };
-  const document = { getElementById() { return button; }, createElement() { return {}; }, createTextNode(text) { return { textContent: text }; } };
   let response = { failed_count: 1, first_error: '主线路请求失败（HTTP 500），请稍后重试', total_updates: 0, line: 'primary' };
-  let calls = 0, refreshes = 0;
-  const check = async () => { calls++; return typeof response === 'function' ? response() : response; };
-  const common = { document, getWorkshopRoute, isCurrentWorkshopRoute, showNotification(...args) { notifications.push(args); }, showWorkshopRequestError(options) { notices.push(options); }, getConfig() { return config; }, saveConfig(value) { saved.push({ ...value }); }, CheckModUpdates: check };
-  const context = vm.createContext(common);
-  vm.runInContext(feedback.slice(feedback.indexOf('export function ') + 'export '.length), context);
-  if (mode === 'manual') {
-    context.deps = { ...common, showNotification(...args) { notifications.push(args); }, async refreshFilesKeepFilter() { refreshes++; } };
-    vm.runInContext(`function install(deps) { ${manualSource}\nreturn runManualUpdateCheck; } globalThis.run = install(deps);`, context);
-  } else {
-    vm.runInContext(`${scheduledSource}\nglobalThis.run = runScheduledWorkshopUpdateCheck;`, context);
-  }
-  return { run: context.run, notices, notifications, saved, config, button, setResponse(value) { response = value; }, get calls() { return calls; }, get refreshes() { return refreshes; } };
+  let calls = 0, refreshes = 0, result, directory = 'D:/addons';
+  const checks = createWorkshopChecks({
+    getConfig: () => config,
+    saveConfig(value) { Object.assign(config, value); saved.push(value); },
+    directory: () => directory,
+    async check() {
+      calls++;
+      result = await (typeof response === 'function' ? response() : response);
+      return result;
+    },
+    async refresh() {
+      refreshes++;
+      return { count: result?.total_updates ?? 0, ignored: [], available: [] };
+    },
+    showUpdates(message) { opened.push(message); },
+    notify(...args) { notifications.push(args); },
+    showError(options) { notices.push(options); },
+  });
+  return {
+    run: mode === 'manual' ? checks.manual : checks.scheduled, checks, notices, notifications, opened, saved, config,
+    setResponse(value) { response = value; }, setDirectory(value) { directory = value; },
+    get calls() { return calls; }, get refreshes() { return refreshes; },
+  };
 }
 
 for (const mode of ['manual', 'scheduled']) {
@@ -50,8 +50,10 @@ for (const mode of ['manual', 'scheduled']) {
     h.setResponse({ failed_count: 3, first_error: '主线路暂时不可用（HTTP 503）', total_updates: 2, unavailable_count: 4, line: 'primary' });
     await h.run();
     assert.equal(h.saved.length, 0);
-    assert.match(h.notices[0].error, /HTTP 503/);
-    assert.match(h.notices[0].summary, /2 个Mod有更新.*4 个工坊项目云端已失效.*3 个本地 Mod 未能完成检查/);
+    const message = mode === 'manual' ? h.opened[0] : h.notices[0].summary + h.notices[0].error;
+    assert.match(message, /HTTP 503/);
+    assert.match(message, /2 个Mod有更新.*4 个工坊项目云端已失效.*3 个本地 Mod 未能完成检查/);
+    assert.equal(h.opened.length, mode === 'manual' ? 1 : 0);
   });
 
   test(`${mode}: partial failure keeps success time and awaits explicit retry`, async () => {
@@ -73,7 +75,8 @@ for (const mode of ['manual', 'scheduled']) {
     assert.equal(h.calls, 2);
     assert.equal(h.saved.length, 1);
     assert.notEqual(h.config.lastUpdateCheckTime, 'preserved');
-    if (mode === 'manual') assert.match(h.notifications[0][0], /发现 2 个Mod有更新/);
+    assert.equal(h.opened.length, mode === 'manual' ? 1 : 0);
+    assert.equal(h.notifications.length, 0);
   });
 
   test(`${mode}: bridge rejection shows persistent error without successful timestamp`, async () => {
@@ -110,7 +113,7 @@ for (const mode of ['manual', 'scheduled']) {
     assert.equal(h.notices.length, 0);
     assert.equal(h.notifications.length, 0);
     assert.equal(h.saved.length, 0);
-    if (mode === 'manual') assert.equal(h.button.disabled, false);
+    assert.equal(h.opened.length, 0);
   });
 
   test(`${mode}: concurrent UI actions do not launch duplicate checks`, async () => {
@@ -119,10 +122,10 @@ for (const mode of ['manual', 'scheduled']) {
     const gate = Promise.withResolvers();
     h.setResponse(() => gate.promise);
     const first = h.run();
-    await h.run();
+    const second = h.run();
     assert.equal(h.calls, 1);
     gate.resolve({ failed_count: 0, total_updates: 0, line: 'primary' });
-    await first;
+    await Promise.all([first, second]);
     assert.equal(h.saved.length, 1);
   });
 }
@@ -166,23 +169,47 @@ for (const setting of ['workshopUpdateCheckEnabled', 'workshopMetaEnabled']) {
   }
 }
 
-test('enabling update checks reports its unavailable result once on the selected line', () => {
-  const start = runtime.indexOf('  EventsOn("mod_update_check_complete"');
-  const eventSource = runtime.slice(start, runtime.indexOf('\n}', start));
-  const reports = [], notified = [];
-  let received, refreshes = 0;
-  const context = vm.createContext({
-    EventsOn(_event, fn) { received = fn; }, refreshFilesKeepFilter() { refreshes++; },
-    getWorkshopRoute: () => ({ line: 'primary' }), runScheduledWorkshopUpdateCheck() {},
-    showNotification(...args) { notified.push(args); }, showWorkshopRequestError(info) { reports.push(info); },
-  });
-  vm.runInContext(feedback.slice(feedback.indexOf('export function ') + 'export '.length) + '\n' + eventSource, context);
+test('enabling checks handles its own completion once on the selected line', async () => {
+  setAPILineState('primary');
+  const h = harness('scheduled');
   const result = { total_updates: 0, failed_count: 0, unavailable_count: 1, line: 'primary' };
-  received(result, false);
-  received({ ...result, line: 'backup' }, true);
-  received(result, true);
-  assert.equal(refreshes, 3);
-  assert.equal(reports.length, 0);
-  assert.equal(notified.length, 1);
-  assert.match(notified[0][0], /1 个工坊项目云端已失效/);
+  await h.checks.onComplete(result, false);
+  await h.checks.onComplete({ ...result, line: 'backup' }, true);
+  await h.checks.onComplete(result, true);
+  assert.equal(h.refreshes, 1);
+  assert.equal(h.notices.length, 0);
+  assert.equal(h.notifications.length, 1);
+  assert.match(h.notifications[0][0], /1 个工坊项目云端已失效/);
+});
+
+test('manual check with no updates shows just a toast', async () => {
+  const h = harness('manual');
+  h.setResponse({ total_updates: 0, failed_count: 0, line: 'primary' });
+  await h.run();
+  assert.equal(h.opened.length, 0);
+  assert.deepEqual(h.notifications, [['检测完成，暂无可用更新', 'success']]);
+});
+
+test('manual check joins a pending background check and opens once', async () => {
+  const h = harness('scheduled');
+  const gate = Promise.withResolvers();
+  h.setResponse(() => gate.promise);
+  const pending = h.run();
+  const next = h.checks.manual();
+  gate.resolve({ failed_count: 0, total_updates: 2, line: 'primary' });
+  await Promise.all([pending, next]);
+  assert.equal(h.calls, 1);
+  assert.equal(h.opened.length, 1);
+});
+
+test('changing folders before the result does not show updates for the previous folder', async () => {
+  const h = harness('manual');
+  const gate = Promise.withResolvers();
+  h.setResponse(() => gate.promise);
+  const pending = h.run();
+  h.setDirectory('D:/other');
+  gate.resolve({ failed_count: 0, total_updates: 2, line: 'primary' });
+  await pending;
+  assert.equal(h.saved.length, 0);
+  assert.equal(h.opened.length, 0);
 });

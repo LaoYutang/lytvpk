@@ -40,7 +40,7 @@ let SetWorkshopTranslateProvider;
 let SetWorkshopTranslateCustomBaseURL;
 let SetWorkshopTranslateCustomModelId;
 let SetWorkshopTranslateCustomAPIKey;
-let CheckModUpdates;
+let modUpdates;
 let EventsOn;
 let switchAppPage;
 let settingsRenderGeneration = 0;
@@ -51,7 +51,7 @@ export function configureSettings(deps) {
   ({ GetWorkshopDNSConfig, SetWorkshopDNSConfig } = deps);
   ({ GetWorkshopProxyConfig, SetWorkshopProxyConfig, TestWorkshopProxy } = deps);
   ({ ReselectWorkshopIP } = deps);
-  ({ appState, getConfig, saveConfig, renderFileList, renderTagFilters, refreshFilesKeepFilter, showNotification, showError, SelectDirectory, GetSnapshotDirectory, SetSnapshotDirectory, OpenSnapshotDirectory, renderSettingsPage, GetWorkshopIPSettings, SetWorkshopIPSettings, GetWorkshopIPOptions, GetWorkshopMetaEnabled, GetWorkshopUpdateCheckEnabled, GetWorkshopBrowserTarget, GetWorkshopTranslateProvider, GetWorkshopTranslateCustomBaseURL, GetWorkshopTranslateCustomModelId, HasWorkshopTranslateCustomAPIKey, IsSelectingIP, GetCurrentBestIP, GetCurrentBestIPOption, SetWorkshopMetaEnabled, SetWorkshopUpdateCheckEnabled, SetWorkshopBrowserTarget, SetWorkshopTranslateProvider, SetWorkshopTranslateCustomBaseURL, SetWorkshopTranslateCustomModelId, SetWorkshopTranslateCustomAPIKey, CheckModUpdates, EventsOn, switchAppPage } = deps);
+  ({ appState, getConfig, saveConfig, renderFileList, renderTagFilters, refreshFilesKeepFilter, showNotification, showError, SelectDirectory, GetSnapshotDirectory, SetSnapshotDirectory, OpenSnapshotDirectory, renderSettingsPage, GetWorkshopIPSettings, SetWorkshopIPSettings, GetWorkshopIPOptions, GetWorkshopMetaEnabled, GetWorkshopUpdateCheckEnabled, GetWorkshopBrowserTarget, GetWorkshopTranslateProvider, GetWorkshopTranslateCustomBaseURL, GetWorkshopTranslateCustomModelId, HasWorkshopTranslateCustomAPIKey, IsSelectingIP, GetCurrentBestIP, GetCurrentBestIPOption, SetWorkshopMetaEnabled, SetWorkshopUpdateCheckEnabled, SetWorkshopBrowserTarget, SetWorkshopTranslateProvider, SetWorkshopTranslateCustomBaseURL, SetWorkshopTranslateCustomModelId, SetWorkshopTranslateCustomAPIKey, modUpdates, EventsOn, switchAppPage } = deps);
 }
 
 export async function showGlobalSettings() {
@@ -124,7 +124,7 @@ async function renderCurrentSettingsPage(isCurrentRender) {
       SetWorkshopTranslateCustomBaseURL,
       SetWorkshopTranslateCustomModelId,
       SetWorkshopTranslateCustomAPIKey,
-      CheckModUpdates,
+      modUpdates,
       EventsOn,
     });
   } catch (error) {

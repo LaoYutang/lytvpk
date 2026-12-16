@@ -2,9 +2,6 @@ import { appendNetworkSettings } from "./workshop-proxy.js";
 import { appendServerViewSettings } from "./server-view.js";
 import { appendAIToolsPanel } from "./ai-tools.js";
 export { loadIPOptionsForDropdown } from "./preferred-ip.js";
-import { getWorkshopRoute, isCurrentWorkshopRoute } from "../../core/workshop-connection.js";
-import { showWorkshopRequestError } from "../workshop/request-error.js";
-import { showWorkshopUpdateResult } from "../update/workshop-check.js";
 
 const SETTINGS_NAV_ICONS = {
   network: `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 0 20"/><path d="M12 2a15.3 15.3 0 0 0 0 20"/></svg>`,
@@ -57,7 +54,7 @@ export async function renderSettingsPage({
   SetWorkshopTranslateCustomBaseURL,
   SetWorkshopTranslateCustomModelId,
   SetWorkshopTranslateCustomAPIKey,
-  CheckModUpdates,
+  modUpdates,
   EventsOn,
 }) {
   const container = document.getElementById("settings-page-content");
@@ -289,7 +286,7 @@ export async function renderSettingsPage({
     SetWorkshopTranslateCustomBaseURL,
     SetWorkshopTranslateCustomModelId,
     SetWorkshopTranslateCustomAPIKey,
-    CheckModUpdates,
+    modUpdates,
     EventsOn,
   });
 }
@@ -386,15 +383,16 @@ function bindSettingsPage(deps) {
     }
 
     deps.saveConfig(config);
+    deps.modUpdates.settingsChanged();
     await deps.refreshFilesKeepFilter();
   });
 
   document.getElementById("settings-update-check-enabled")?.addEventListener("change", async (event) => {
     await deps.SetWorkshopUpdateCheckEnabled(event.target.checked);
-    deps.appState.workshopUpdateCheckEnabled = event.target.checked;
     const config = deps.getConfig();
     config.workshopUpdateCheckEnabled = event.target.checked;
     deps.saveConfig(config);
+    deps.modUpdates.settingsChanged();
     deps.showNotification(event.target.checked ? "已开启Mod更新检测" : "已关闭Mod更新检测", event.target.checked ? "success" : "info");
 
     const checkSection = document.getElementById("settings-update-check-section");
@@ -408,6 +406,7 @@ function bindSettingsPage(deps) {
       if (checkSection) checkSection.style.display = "none";
       manualCheckBtn?.setAttribute("disabled", "true");
     }
+    if (deps.appState.currentDirectory) await deps.refreshFilesKeepFilter();
   });
 
   const manualCheckBtn = document.getElementById("settings-manual-check-btn");
@@ -423,32 +422,12 @@ function bindSettingsPage(deps) {
       manualCheckBtn.replaceChildren(spinner, document.createTextNode(" 检测中..."));
       manualCheckBtn.style.pointerEvents = "none";
     }
-    const snapshot = getWorkshopRoute();
-    const line = snapshot.line;
     try {
-      const result = await deps.CheckModUpdates();
-      if (!isCurrentWorkshopRoute(snapshot)) return;
-      if (showWorkshopUpdateResult(result, { line, onRetry: runManualUpdateCheck, notify: deps.showNotification, announceSuccess: true })) {
-        const config = deps.getConfig();
-        config.lastUpdateCheckTime = String(Date.now());
-        deps.saveConfig(config);
-      }
-      await deps.refreshFilesKeepFilter();
-    } catch (err) {
-      if (!isCurrentWorkshopRoute(snapshot)) return;
-      showWorkshopRequestError({
-        title: "更新检查未完成",
-        error: err,
-        line,
-        fallback: "未能取得工坊更新检查结果，请重新检查。",
-        retryLabel: "重新检查",
-        retryHint: "可以点击“重新检查”再次检查，或在设置中切换线路后重试。",
-        onRetry: runManualUpdateCheck,
-      });
+      await deps.modUpdates.checkNow(deps.isCurrentPage);
     } finally {
       manualCheckPending = false;
       if (manualCheckBtn?.isConnected) {
-        manualCheckBtn.disabled = false;
+        manualCheckBtn.disabled = !deps.appState.workshopUpdateCheckEnabled;
         manualCheckBtn.replaceChildren(...manualCheckContent);
         manualCheckBtn.style.pointerEvents = "";
       }

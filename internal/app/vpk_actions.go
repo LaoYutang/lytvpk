@@ -108,6 +108,7 @@ func (a *App) setVPKEnabledLocked(filePath string, target *bool, move func(strin
 	if err := move(filePath, newPath); err != nil {
 		return "", err
 	}
+	a.moveModUpdateIgnore(filePath, newPath)
 
 	// 删除旧路径的缓存
 	a.vpkCache.Delete(filePath)
@@ -172,6 +173,7 @@ func (a *App) ToggleVPKVisibility(filePath string) (string, error) {
 	}
 	// 同步重命名同名图片
 	a.handleSidecarFile(filePath, newPath, "move")
+	a.moveModUpdateIgnore(filePath, newPath)
 
 	return newPath, nil
 }
@@ -237,6 +239,7 @@ func (a *App) setVPKTagsLocked(filePath string, primaryTag string, secondaryTags
 	if err := move(filePath, newPath); err != nil {
 		return "", err
 	}
+	a.moveModUpdateIgnore(filePath, newPath)
 
 	// Update cache
 	// 如果是清除标签操作（len(allTags) == 0），则不复用旧缓存，而是强制重新解析
@@ -329,6 +332,7 @@ func (a *App) renameVPKFileLocked(filePath string, newFilename string, move func
 	if err := move(filePath, newPath); err != nil {
 		return "", err
 	}
+	a.moveModUpdateIgnore(filePath, newPath)
 
 	// 更新缓存
 	if cached, ok := a.vpkCache.Load(filePath); ok {

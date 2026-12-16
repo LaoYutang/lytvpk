@@ -86,7 +86,7 @@ func (a *App) admitMCPWorkshopDownload(ctx context.Context, task *DownloadTask) 
 		return "", false, errMCPWorkshopDownloadRootChanged
 	}
 	task.rootDir = root
-	if id := activeWorkshopDownloadID(root, task.WorkshopID, false); id != "" {
+	if id := activeWorkshopDownloadID(task, false); id != "" {
 		return id, false, nil
 	}
 	if task.policy == mcpWorkshopNoReplace && a.workshopDownloadPathWouldReplaceLocked(root, task.WorkshopID, filepath.Join(root, task.Filename)) {
@@ -125,8 +125,9 @@ func (a *App) saveNewDownloadLocked(ctx context.Context, task *DownloadTask) err
 	return nil
 }
 
-func activeWorkshopDownloadID(root, workshopID string, mcpOnly bool) string {
-	if root == "" || !protocol.IsValidWorkshopID(workshopID) {
+func activeWorkshopDownloadID(request *DownloadTask, desktop bool) string {
+	id := normalizeModUpdateID(request.WorkshopID)
+	if request.rootDir == "" || id == "" {
 		return ""
 	}
 	taskManager.mu.RLock()
@@ -134,14 +135,20 @@ func activeWorkshopDownloadID(root, workshopID string, mcpOnly bool) string {
 
 	var existing string
 	for _, task := range taskManager.tasks {
-		if task.WorkshopID != workshopID || !sameDownloadTaskPath(task.rootDir, root) || (mcpOnly && task.policy == "") {
+		if !isActiveWorkshopDownload(task.Status) || !sameDownloadTaskPath(task.rootDir, request.rootDir) {
 			continue
 		}
-		switch task.Status {
-		case "pending", "selecting_ip", "downloading", "pausing", "paused", "cancelling", "failing", "finalizing":
-			if existing == "" || task.ID < existing {
-				existing = task.ID
+		// Keep the desktop's ordinary admission policy while protecting an
+		// update of a renamed copy even if the incoming ID is different.
+		if task.UpdateTarget != nil {
+			if !conflictsWithUpdate(*task.UpdateTarget, task.rootDir, request) {
+				continue
 			}
+		} else if normalizeModUpdateID(task.WorkshopID) != id || (desktop && task.policy == "") {
+			continue
+		}
+		if existing == "" || task.ID < existing {
+			existing = task.ID
 		}
 	}
 	return existing

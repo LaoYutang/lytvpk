@@ -42,6 +42,24 @@ export function renderFileList() {
   }
 }
 
+export function refreshUpdateBadges(available) {
+  const labels = new Map();
+  const states = {
+    blocked: "下载中", failed: "更新失败", paused: "已暂停", pending: "排队中",
+    pausing: "暂停中", finalizing: "正在替换", cancelling: "取消中",
+  };
+  for (const item of available) {
+    if (item.status !== "ready") labels.set(item.path, states[item.status] || "更新中");
+  }
+  const previous = appState.modUpdates.labels;
+  if (previous.size === labels.size && [...labels].every(([path, label]) => previous.get(path) === label)) return;
+  appState.modUpdates.labels = labels;
+  for (const node of document.querySelectorAll("#file-list .update-available-tag, #file-list .update-btn .btn-text")) {
+    const path = node.closest(".file-item, .file-card")?.dataset.path;
+    node.textContent = labels.get(path) || "待更新";
+  }
+}
+
 function appendFileTags(container, file, cardView) {
   const badgeClass = cardView ? "card-badge" : "tag";
   function appendBadge(className, text, title = text) {
@@ -188,8 +206,8 @@ export function createFileItem(file) {
     update.type = "button";
     update.className = "update-available-tag";
     update.dataset.workshopId = file.workshopId;
-    update.title = "点击更新此Mod";
-    update.textContent = "待更新";
+    update.title = "在更新列表中查看";
+    update.textContent = appState.modUpdates?.labels.get(file.path) || "待更新";
     item.querySelector(".file-filename").prepend(update);
   }
 
@@ -242,7 +260,7 @@ export function createFileCard(file) {
   const hasUpdate = file.hasUpdate;
 
   const updateBtnHtml = hasUpdate
-    ? `<button class="btn-small action-btn update-btn" data-workshop-id title="点击更新此Mod">
+    ? `<button class="btn-small action-btn update-btn" data-workshop-id title="在更新列表中查看">
         <span class="btn-icon">
           <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -312,6 +330,7 @@ export function createFileCard(file) {
   card.querySelector(".location-badge").textContent = getLocationDisplayName(file.location);
   appendFileTags(card.querySelector(".card-badges"), file, true);
   bindFileActionData(card, file);
+  if (hasUpdate) card.querySelector(".update-btn .btn-text").textContent = appState.modUpdates.labels.get(file.path) || "待更新";
 
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";

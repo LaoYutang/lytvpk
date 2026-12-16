@@ -118,6 +118,8 @@ func (a *App) MoveVpkFiles(filePaths []string, destDir string) (MoveResult, erro
 			metaDest := filepath.Join(destDir, metaName)
 			if err := moveFile(metaSrc, metaDest); err != nil {
 				log.Printf("移动关联meta %s 失败: %v", metaName, err)
+			} else {
+				a.moveModUpdateIgnore(srcPath, destPath)
 			}
 		}
 

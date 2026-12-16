@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,8 @@ import (
 
 // UpdateCheckResult 更新检测结果
 type UpdateCheckResult struct {
+	Root             string `json:"root"`
+	EligibleCount    int    `json:"eligible_count"`
 	TotalUpdates     int    `json:"total_updates"`     // 总计需要更新的Mod数
 	NewDetected      int    `json:"new_detected"`      // 本次新检测到的更新数
 	UnavailableCount int    `json:"unavailable_count"` // 本次查不到的不同工坊 ID 数
@@ -30,24 +33,63 @@ type UpdateCheckResult struct {
 
 // CheckModUpdates 检测所有含有meta数据的mod是否有更新
 func (a *App) CheckModUpdates() UpdateCheckResult {
-	return a.runModUpdateCheck(false)
+	return a.runModUpdateCheck(false, false)
 }
 
-func (a *App) runModUpdateCheck(fromSetting bool) UpdateCheckResult {
-	operation := a.captureAPIOperation()
-	a.mu.RLock()
-	enabled := a.workshopUpdateCheckEnabled && a.workshopMetaEnabled
-	a.mu.RUnlock()
-	if !enabled {
-		return UpdateCheckResult{FailedCount: 1, FirstError: "工坊更新检查未启动，请先启用工坊信息与更新检测", Line: string(operation.line)}
-	}
-	result := a.checkModUpdatesWithOperation(operation)
-	if a.ctx != nil {
-		if fromSetting {
-			a.mu.RLock()
-			fromSetting = a.workshopUpdateCheckEnabled && a.workshopMetaEnabled && a.apiGeneration == operation.generation && a.workshopLineLocked() == operation.line
-			a.mu.RUnlock()
+// CheckModUpdatesNow bypasses the in-process timestamp cache for a manual check.
+func (a *App) CheckModUpdatesNow() UpdateCheckResult {
+	return a.runModUpdateCheck(false, true)
+}
+
+type modUpdateRun struct {
+	root       string
+	generation uint64
+	done       chan struct{}
+	result     UpdateCheckResult
+}
+
+func (a *App) startModUpdateCheck() {
+	if a.goroutinePool != nil {
+		if err := a.goroutinePool.Submit(func() { a.runModUpdateCheck(true, false) }); err == nil {
+			return
 		}
+	}
+	if a.ctx != nil {
+		op := a.captureAPIOperation()
+		result := UpdateCheckResult{Root: a.GetRootDirectory(), Line: string(op.line), FailedCount: 1, FirstError: "无法启动工坊更新检查"}
+		runtime.EventsEmit(a.ctx, "mod_update_check_complete", result, true)
+	}
+}
+
+func (a *App) runModUpdateCheck(fromSetting, force bool) UpdateCheckResult {
+	operation := a.captureAPIOperation()
+	a.mu.Lock()
+	result := UpdateCheckResult{Root: a.rootDir, Line: string(operation.line)}
+	if !a.workshopUpdateCheckEnabled || !a.workshopMetaEnabled {
+		a.mu.Unlock()
+		result.fail(1, "工坊更新检查未启动，请先启用工坊信息与更新检测")
+		return result
+	}
+	if run := a.modUpdateCheck; run != nil && run.root == a.rootDir && run.generation == operation.generation {
+		a.mu.Unlock()
+		<-run.done
+		return run.result
+	}
+	run := &modUpdateRun{root: a.rootDir, generation: operation.generation, done: make(chan struct{})}
+	a.modUpdateCheck = run
+	a.mu.Unlock()
+	if run.root != "" {
+		result = a.checkWorkshopVersions(operation, run, force)
+	}
+	a.mu.Lock()
+	current := a.modUpdateCheck == run && a.apiGeneration == operation.generation
+	if a.modUpdateCheck == run {
+		a.modUpdateCheck = nil
+	}
+	run.result = result
+	close(run.done)
+	a.mu.Unlock()
+	if current && a.ctx != nil {
 		runtime.EventsEmit(a.ctx, "mod_update_check_complete", result, fromSetting)
 	}
 	return result
@@ -58,7 +100,9 @@ const workshopUpdateBatchSize = 100
 type updateCheckFile struct {
 	path         string
 	workshopID   string
-	downloadedAt time.Time
+	downloadedAt string
+	installed    string
+	pending      bool
 }
 
 type workshopUpdateStatus struct {
@@ -79,45 +123,79 @@ func (result *UpdateCheckResult) fail(files int, reason string) {
 	}
 }
 
-// An ID can occur in several directories with different installation times.
-func (result *UpdateCheckResult) compareFiles(files []updateCheckFile, updated time.Time) {
+// Multiple local copies can have different installation baselines. Never let
+// a late response overwrite a newer version or an installation at the old path.
+func (a *App) compareModUpdateFiles(run *modUpdateRun, result *UpdateCheckResult, files []updateCheckFile, item workshopUpdateStatus) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if run != nil && (run != a.modUpdateCheck || run.generation != a.apiGeneration) {
+		return
+	}
 	for _, file := range files {
-		if !updated.After(file.downloadedAt) {
+		cached, ok := a.vpkCache.Load(file.path)
+		if !ok {
 			continue
 		}
-		var pending, newlyDetected bool
+		cache := cached.(*VPKFileCache)
+		if cache.File.WorkshopID != file.workshopID {
+			continue
+		}
+		var current bool
+		var pending ModUpdateTarget
 		err := editWorkshopMeta(file.path, func(meta *WorkshopMeta) bool {
-			downloaded, err := time.Parse(time.RFC3339, meta.DownloadedAt)
-			if meta.WorkshopID != file.workshopID || err != nil || !updated.After(downloaded) {
+			if meta.WorkshopID != file.workshopID || meta.DownloadedAt != file.downloadedAt || meta.InstalledTimeUpdated != file.installed {
 				return false
 			}
-			pending = true
-			known, err := time.Parse(time.RFC3339, meta.TimeUpdated)
-			if err == nil && known.After(downloaded) {
-				return false
+			installed, _ := modUpdateBaseline(meta)
+			known, _ := time.Parse(time.RFC3339, meta.TimeUpdated)
+			changed := false
+			if item.result == 9 {
+				if known.After(installed) && !meta.Unavailable {
+					meta.Unavailable = true
+					changed = true
+				}
+			} else {
+				changed = meta.Unavailable
+				meta.Unavailable = false
+				if item.updated.After(installed) && item.updated.After(known) {
+					meta.TimeUpdated = item.updated.UTC().Format(time.RFC3339)
+					changed = true
+				}
 			}
-			newlyDetected = true
-			meta.TimeUpdated = updated.Format(time.RFC3339)
-			return true
+			if changed {
+				stat, err := os.Stat(file.path)
+				if err != nil || (!cache.ModTime.IsZero() && (!stat.ModTime().Equal(cache.ModTime) || stat.Size() != cache.Size)) {
+					return false
+				}
+			}
+			current = true
+			pending = pendingModUpdate(file.path, meta)
+			return changed
 		})
 		if err != nil {
-			log.Printf("写入TimeUpdated失败: %s, 错误: %v", file.path, err)
+			log.Printf("写入工坊更新时间失败: %s, 错误: %v", file.path, err)
 			result.fail(1, "无法保存本地工坊更新时间")
 			continue
 		}
-		if pending {
-			result.TotalUpdates++
+		if current {
+			cache.updateTarget = pending
 		}
-		if newlyDetected {
+		if file.pending && pending.Version == "" {
+			result.TotalUpdates--
+		} else if !file.pending && pending.Version != "" {
+			result.TotalUpdates++
 			result.NewDetected++
 		}
 	}
 }
 
-func (a *App) pendingWorkshopUpdates(result *UpdateCheckResult) map[string][]updateCheckFile {
+func (a *App) pendingWorkshopUpdates(result *UpdateCheckResult, run *modUpdateRun) map[string][]updateCheckFile {
 	files := make(map[string][]updateCheckFile)
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	if run != nil && a.modUpdateCheck != run {
+		return files
+	}
 	a.vpkCache.Range(func(_, value any) bool {
 		file := value.(*VPKFileCache).File
 		if file.WorkshopID == "" || strings.HasPrefix(file.WorkshopID, "direct-") {
@@ -127,36 +205,52 @@ func (a *App) pendingWorkshopUpdates(result *UpdateCheckResult) map[string][]upd
 		if err != nil || meta == nil || meta.WorkshopID != file.WorkshopID {
 			return true
 		}
-		downloaded, err := time.Parse(time.RFC3339, meta.DownloadedAt)
-		if err != nil {
+		if _, valid := modUpdateBaseline(meta); !valid {
 			return true
 		}
-		if known, err := time.Parse(time.RFC3339, meta.TimeUpdated); err == nil && known.After(downloaded) {
-			result.TotalUpdates++
-			return true
-		}
-		n, err := strconv.ParseUint(file.WorkshopID, 10, 64)
-		if err != nil || n == 0 {
+		id := normalizeModUpdateID(file.WorkshopID)
+		if id == "" {
 			result.fail(1, "本地工坊 ID 无效")
 			return true
 		}
-		id := strconv.FormatUint(n, 10)
-		files[id] = append(files[id], updateCheckFile{file.Path, file.WorkshopID, downloaded})
+		result.EligibleCount++
+		pending := pendingModUpdate(file.Path, meta).Version != ""
+		if pending {
+			result.TotalUpdates++
+		}
+		files[id] = append(files[id], updateCheckFile{
+			path: file.Path, workshopID: file.WorkshopID, downloadedAt: meta.DownloadedAt,
+			installed: meta.InstalledTimeUpdated, pending: pending,
+		})
 		return true
 	})
 	return files
 }
 
 func (a *App) checkModUpdatesWithOperation(operation apiOperation) UpdateCheckResult {
+	return a.checkWorkshopVersions(operation, nil, false)
+}
+
+func (a *App) checkWorkshopVersions(operation apiOperation, run *modUpdateRun, force bool) UpdateCheckResult {
 	result := UpdateCheckResult{Line: string(operation.line)}
-	files := a.pendingWorkshopUpdates(&result)
+	if run != nil {
+		result.Root = run.root
+	}
+	files := a.pendingWorkshopUpdates(&result, run)
+	defer func() {
+		a.mu.Lock()
+		a.refreshModUpdateFlagsLocked()
+		a.mu.Unlock()
+	}()
 	prefix := operation.cachePrefix() + "update:time:"
 	ids := make([]string, 0, len(files))
 	for id, copies := range files {
-		if val, ok := getWorkshopCache(prefix + id); ok {
-			if updated, ok := val.(time.Time); ok {
-				result.compareFiles(copies, updated)
-				continue
+		if !force {
+			if val, ok := getWorkshopCache(prefix + id); ok {
+				if updated, ok := val.(time.Time); ok {
+					a.compareModUpdateFiles(run, &result, copies, workshopUpdateStatus{result: 1, updated: updated})
+					continue
+				}
 			}
 		}
 		ids = append(ids, id)
@@ -206,9 +300,11 @@ func (a *App) checkModUpdatesWithOperation(operation apiOperation) UpdateCheckRe
 			case item.result == 9:
 				// Count remote items once; no local file or metadata is removed.
 				result.UnavailableCount++
+				workshopCache.Delete(prefix + id)
+				a.compareModUpdateFiles(run, &result, copies, item)
 			case item.result == 1 && !item.updated.IsZero():
 				a.cacheWorkshopAPIResult(operation, prefix+id, item.updated)
-				result.compareFiles(copies, item.updated)
+				a.compareModUpdateFiles(run, &result, copies, item)
 			case item.result == 1:
 				result.fail(len(copies), "工坊详情未返回有效的更新时间")
 			case item.result > 0:

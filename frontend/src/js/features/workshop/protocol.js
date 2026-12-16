@@ -22,7 +22,7 @@ export async function handleProtocolParse(workshopId) {
   return workshopDeps.openWorkshopParse(workshopId, { autoParse: false });
 }
 
-export async function handleProtocolWorkshop(workshopId) {
+export async function handleProtocolWorkshop(workshopId, detailOptions) {
   cancelPendingWorkshopOpen();
   const controller = new AbortController();
   pendingWorkshopOpen = controller;
@@ -54,7 +54,7 @@ export async function handleProtocolWorkshop(workshopId) {
     if (!isCurrentOpen()) return;
     await waitForLayout(controller.signal);
     if (!isCurrentOpen()) return;
-    return await openWorkshopDetail({ publishedfileid: workshopId });
+    return await openWorkshopDetail({ publishedfileid: workshopId }, detailOptions);
   } finally {
     if (pendingWorkshopOpen === controller) pendingWorkshopOpen = null;
     controller.abort();

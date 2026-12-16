@@ -24,7 +24,7 @@ func (a *App) StartDownloadTask(details WorkshopFileDetails, useOptimizedIP bool
 	a.downloadExitMu.Lock()
 	if a.downloadExitRequested {
 		failure = "程序正在退出，无法开始新下载"
-	} else if existing := activeWorkshopDownloadID(task.rootDir, task.WorkshopID, true); existing != "" {
+	} else if existing := activeWorkshopDownloadID(task, true); existing != "" {
 		a.downloadExitMu.Unlock()
 		return existing
 	} else {
@@ -136,6 +136,18 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 		updateStatus("failed", "Root directory not set")
 		return
 	}
+	if task.pendingMeta != nil {
+		// A previous attempt already installed the file. Retry only its metadata.
+		if !a.beginDownloadFinalizing(ctx, task) {
+			return
+		}
+		if err := a.installModUpdate(task, ""); err != nil {
+			updateStatus("failed", err.Error())
+			return
+		}
+		completed = true
+		return
+	}
 
 	if downloadUrl == "" {
 		updateStatus("failed", "Download URL is empty")
@@ -175,6 +187,15 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 		return
 	}
 	defer client.CloseIdleConnections()
+
+	finishUpdate := func(tempPath string) {
+		if err := a.installModUpdate(task, tempPath); err != nil {
+			updateStatus("failed", err.Error())
+			return
+		}
+		client.downloadPreviewImage(task, task.UpdateTarget.Path)
+		completed = true
+	}
 
 	// Ensure temp directory exists
 	tempDir := filepath.Join(downloadRoot, "temp")
@@ -248,6 +269,10 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 			if !a.beginDownloadFinalizing(ctx, task) {
 				return
 			}
+			if task.UpdateTarget != nil {
+				finishUpdate(finalPath)
+				return
+			}
 			targetPath := filepath.Join(downloadRoot, filepath.Base(task.Filename))
 
 			// For direct downloads, use timestamp for uniqueness
@@ -293,6 +318,10 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 		return
 	}
 	if !a.beginDownloadFinalizing(ctx, task) {
+		return
+	}
+	if task.UpdateTarget != nil {
+		finishUpdate(tempPath)
 		return
 	}
 	targetPath := filepath.Join(downloadRoot, filepath.Base(task.Filename))

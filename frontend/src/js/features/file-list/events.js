@@ -12,7 +12,6 @@ import {
 import { openSetTagsModal } from "./tags.js";
 import { appState } from "../state.js";
 import { openLoadOrderEditor } from "../modals/load-order-editor.js";
-import { openWorkshopParse } from "../downloads/workshop-modal.js";
 import { showContextMenu, hideContextMenu, showServerSubmenu, hideServerSubmenu } from "./context-menu.js";
 import { shareWorkshopFileByPath } from "./share.js";
 import { getServers } from "../servers/servers.js";
@@ -109,7 +108,7 @@ function positionFloatingDropdown(dropdown, trigger, container) {
   dropdown.style.overflowY = "";
 }
 
-export function setupFileListEventDelegation() {
+export function setupFileListEventDelegation(openModUpdates) {
   console.log("正在设置文件列表按钮事件委托...");
 
   document.addEventListener("click", function (e) {
@@ -156,15 +155,14 @@ export function setupFileListEventDelegation() {
       hideServerSubmenu();
     }
 
-    // 待更新标签/按钮点击 - 打开下载界面并自动解析
     const updateTag = e.target.closest(".update-available-tag") || e.target.closest(".update-btn");
     if (updateTag) {
-      const workshopId = updateTag.getAttribute("data-workshop-id");
-      if (workshopId) {
+      const file = updateTag.closest(".file-item, .file-card");
+      if (file?.dataset.path) {
         e.preventDefault();
         e.stopPropagation();
-        const workshopUrl = `https://steamcommunity.com/sharedfiles/filedetails/?id=${workshopId}`;
-        void openWorkshopParse(workshopUrl);
+        openModUpdates(file.dataset.path);
+        return;
       }
     }
 

@@ -452,15 +452,16 @@ function renderWorkshopDetail(detail, options = {}) {
   appendWorkshopDetailId(detailView, detail.publishedfileid, options.requestedWorkshopId, isCurrentDetail);
   bindWorkshopDetailTranslation(detailView, detail, isCurrentDetail);
 
-  document
-    .getElementById("back-to-list-btn")
-    .addEventListener("click", () => {
-      if (parentDetail) {
-        returnToParentDetail(options);
-        return;
-      }
-      hideWorkshopDetailView(detailView, browserBody);
-    });
+  const back = document.getElementById("back-to-list-btn");
+  if (!parentDetail && options.onReturn) back.querySelector("span").textContent = "返回更新列表";
+  back.addEventListener("click", () => {
+    if (parentDetail) {
+      returnToParentDetail(options);
+      return;
+    }
+    hideWorkshopDetailView(detailView, browserBody);
+    options.onReturn?.();
+  });
 
   document
     .getElementById("browser-download-btn")
@@ -565,7 +566,7 @@ export async function openWorkshopDetail(item, options = {}) {
       onRetry: () => {
         if (isCurrentRequest()) return openWorkshopDetail(item, options);
       },
-      backLabel: options.parentDetail ? "返回合集" : "返回列表",
+      backLabel: options.parentDetail ? "返回合集" : options.onReturn ? "返回更新列表" : "返回列表",
       onBack: () => {
         if (!isCurrentRequest()) return;
         if (options.parentDetail) {
@@ -573,6 +574,7 @@ export async function openWorkshopDetail(item, options = {}) {
           return;
         }
         hideWorkshopDetailView(detailView, browserBody);
+        options.onReturn?.();
       },
     }));
   }
