@@ -4,7 +4,9 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 
@@ -175,6 +177,16 @@ func (a *App) runCover(job *coverJob) {
 	}
 }
 
+// Use the proxy reserved for this attempt. A persisted VPK preference must not
+// override the current Workshop image setting on a cover-only retry.
+func (a *App) newCoverClient(proxy network.WorkshopProxyConfig) (workshopTransferClient, error) {
+	transport, err := network.NewWorkshopImageTransport(proxy, network.GlobalIPSelector, a.GetWorkshopPreferredIP())
+	if err != nil {
+		return workshopTransferClient{}, fmt.Errorf("%w，%w", errDownloadProxy, err)
+	}
+	return workshopTransferClient{Client: &http.Client{Transport: transport}, proxied: proxy.Enabled}, nil
+}
+
 func (a *App) downloadCover(job *coverJob) (path string, err error) {
 	dir, err := a.coverStagingDir(job.task.ID, true)
 	if err != nil {
@@ -189,7 +201,7 @@ func (a *App) downloadCover(job *coverJob) (path string, err error) {
 			taskManager.mu.Unlock()
 		}
 	}()
-	client, err := newWorkshopTransferClient(job.proxy, "", job.source, true)
+	client, err := a.newCoverClient(job.proxy)
 	if err != nil {
 		return "", err
 	}

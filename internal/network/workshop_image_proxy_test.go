@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -140,6 +141,62 @@ func TestWorkshopImageProxyFailureNeverGoesDirect(t *testing.T) {
 			s.SetWorkshopProxyConfig(WorkshopProxyConfig{})
 			if current := s.thumbnails.imageRoute(); current.transport != nil || current.preferredIP(selector, true) != "23.59.72.59" {
 				t.Fatal("original route not restored after disabling proxy")
+			}
+		})
+	}
+}
+
+func TestWorkshopImageTransportCachedRoutes(t *testing.T) {
+	// An unpinned route must use the normal dialer. Keep it offline and
+	// distinguish it from a successful connection to the local cached IP.
+	defaultTransport := http.DefaultTransport
+	direct := defaultTransport.(*http.Transport).Clone()
+	ordinary := errors.New("ordinary route")
+	direct.DialContext = func(context.Context, string, string) (net.Conn, error) { return nil, ordinary }
+	http.DefaultTransport = direct
+	t.Cleanup(func() { http.DefaultTransport = defaultTransport })
+
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	for _, tc := range []struct {
+		name, host, cached string
+		enabled, pinned    bool
+	}{
+		{"images", "images.steamusercontent.com", "127.0.0.1", true, true},
+		{"cdn", "cdn.steamusercontent.com", "127.0.0.1", true, true},
+		{"empty", "images.steamusercontent.com", "", true, false},
+		{"disabled", "images.steamusercontent.com", "127.0.0.1", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selector := &IPSelector{cachedBestIP: tc.cached}
+			tr, err := NewWorkshopImageTransport(WorkshopProxyConfig{}, selector, tc.enabled)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tr.CloseIdleConnections()
+			if selector.selection != nil || selector.ipOptionsLoad != nil || selector.cachedBestIP != tc.cached {
+				t.Fatal("image started IP selection")
+			}
+			if tr.TLSClientConfig != nil && tr.TLSClientConfig.InsecureSkipVerify {
+				t.Fatal("TLS verification disabled")
+			}
+			conn, err := tr.DialContext(t.Context(), "tcp", net.JoinHostPort(tc.host, port))
+			if !tc.pinned {
+				if !errors.Is(err, ordinary) {
+					t.Fatalf("expected normal dial, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if conn.RemoteAddr().String() != listener.Addr().String() {
+				t.Fatal("did not use the cached IP and original port")
 			}
 		})
 	}
