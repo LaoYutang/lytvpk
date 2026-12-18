@@ -185,12 +185,17 @@ type workshopImageRoute struct {
 	err        error
 }
 
-func (s *ImageProxyServer) SetWorkshopProxyConfig(config WorkshopProxyConfig) {
+func newWorkshopImageRoute(config WorkshopProxyConfig) workshopImageRoute {
 	var next workshopImageRoute
 	if config.Enabled {
 		next.transport = http.DefaultTransport.(*http.Transport).Clone()
 		next.err = config.Apply(next.transport)
 	}
+	return next
+}
+
+func (s *ImageProxyServer) SetWorkshopProxyConfig(config WorkshopProxyConfig) {
+	next := newWorkshopImageRoute(config)
 	t := s.thumbnails
 	t.mu.Lock()
 	old := t.route
@@ -252,9 +257,31 @@ func (s *workshopThumbnailProxy) transportForPreferredIP(ip string) *http.Transp
 		}
 		s.preferredTransport.CloseIdleConnections()
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	s.preferredIP = ip
-	s.preferredTransport = &http.Transport{
+	s.preferredTransport = newPreferredImageTransport(ip)
+	return s.preferredTransport
+}
+
+// NewWorkshopImageTransport selects the same route as the browser without using
+// its local HTTP endpoints or borrowing its connection pool. The caller owns
+// the transport. An empty cache never starts or waits for IP selection.
+func NewWorkshopImageTransport(config WorkshopProxyConfig, selector *IPSelector, preferIP bool) (*http.Transport, error) {
+	route := newWorkshopImageRoute(config)
+	if route.err != nil {
+		return nil, route.err
+	}
+	if route.transport != nil {
+		return route.transport, nil
+	}
+	if ip := route.preferredIP(selector, preferIP); ip != "" {
+		return newPreferredImageTransport(ip), nil
+	}
+	return http.DefaultTransport.(*http.Transport).Clone(), nil
+}
+
+func newPreferredImageTransport(ip string) *http.Transport {
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	return &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		ForceAttemptHTTP2:   true,
 		IdleConnTimeout:     90 * time.Second,
@@ -267,7 +294,6 @@ func (s *workshopThumbnailProxy) transportForPreferredIP(ip string) *http.Transp
 			return dialer.DialContext(ctx, network, address)
 		},
 	}
-	return s.preferredTransport
 }
 
 func (s *workshopThumbnailProxy) readThumbnail(ctx context.Context, cancelFetch context.CancelFunc, resp *http.Response) (string, []byte, bool, error) {

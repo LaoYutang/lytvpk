@@ -3,11 +3,16 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -376,5 +381,88 @@ func TestDownloadProxyPreviewUsesTaskTransport(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 || calls != 2 {
 		t.Fatalf("entries=%v calls=%d err=%v", entries, calls, err)
+	}
+}
+
+func TestCoverPreferredIPPreservesHTTPSRequest(t *testing.T) {
+	const host = "images.steamusercontent.com"
+	data := coverIOPNG(t, 64, 48)
+	var calls atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != http.MethodGet || r.Host != host || r.TLS.ServerName != host || "https://"+r.Host+r.RequestURI != coverIOSource {
+			t.Errorf("unexpected request: %s %s %s %s", r.Method, r.Host, r.TLS.ServerName, r.RequestURI)
+		}
+		_, _ = w.Write(data)
+	}))
+	// Trust a temporary certificate for the source hostname, never the IP.
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{host}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, public, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	server.StartTLS()
+	defer server.Close()
+	previous := network.GlobalIPSelector
+	network.GlobalIPSelector = &network.IPSelector{}
+	t.Cleanup(func() { network.GlobalIPSelector = previous })
+	network.GlobalIPSelector.SetFixedIP("127.0.0.1")
+	app := &App{workshopPreferredIP: true}
+	client, err := app.newCoverClient(network.WorkshopProxyConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	tr := client.Transport.(*http.Transport)
+	tr.Proxy = nil // ignore the test host's environment
+	tr.TLSClientConfig = &tls.Config{RootCAs: x509.NewCertPool()}
+	tr.TLSClientConfig.RootCAs.AddCert(server.Certificate())
+	// Substitute only the ephemeral test port. Production chooses the host.
+	dial := tr.DialContext
+	tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != host+":443" {
+			return nil, fmt.Errorf("unexpected address %s", address)
+		}
+		return dial(ctx, network, net.JoinHostPort(host, strconv.Itoa(server.Listener.Addr().(*net.TCPAddr).Port)))
+	}
+	path, err := client.fetchCover(t.Context(), coverIOSource, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, data) || calls.Load() != 1 {
+		t.Fatalf("saved image mismatch, calls=%d err=%v", calls.Load(), err)
+	}
+}
+
+func TestCoverProxyTakesPriorityAtTaskEntry(t *testing.T) {
+	previous := network.GlobalIPSelector
+	network.GlobalIPSelector = &network.IPSelector{}
+	t.Cleanup(func() { network.GlobalIPSelector = previous })
+	network.GlobalIPSelector.SetFixedIP("127.0.0.1")
+	var connects, vpks atomic.Int32
+	proxy := downloadTestProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodConnect && r.Host == "images.steamusercontent.com:443":
+			connects.Add(1)
+			w.WriteHeader(http.StatusProxyAuthRequired)
+		case r.Method == http.MethodGet && r.URL.Path == "/mod.vpk":
+			vpks.Add(1)
+			_, _ = io.WriteString(w, "ok")
+		default:
+			t.Errorf("unexpected proxy request %s %s", r.Method, r.Host)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	app := newDownloadProxyApp(t, proxy)
+	app.workshopPreferredIP = true
+	id := app.StartDownloadTask(WorkshopFileDetails{PublishedFileId: "987654321", Filename: "mod.vpk", FileSize: "2", FileUrl: "http://cdn.invalid/mod.vpk", PreviewUrl: coverIOSource}, true)
+	failed := waitCoverStatus(t, id, "failed", "completed")
+	if connects.Load() != 1 || vpks.Load() != 1 || !strings.Contains(failed.CoverError, "代理") {
+		t.Fatalf("CONNECT=%d VPK=%d cover=%q", connects.Load(), vpks.Load(), failed.CoverError)
 	}
 }
