@@ -77,6 +77,7 @@ type App struct {
 	exitMu                 sync.Mutex
 	exitInProgress         bool
 	rootDir                string
+	coverTransport         http.RoundTripper
 	goroutinePool          *ants.Pool
 	conflictCheckMu        sync.Mutex
 	modelStatsScanMu       sync.Mutex

@@ -361,15 +361,19 @@ func TestDownloadProxyPreviewUsesTaskTransport(t *testing.T) {
 		return resp, nil
 	})}}
 	root := t.TempDir()
-	task := &DownloadTask{PreviewUrl: source, policy: mcpWorkshopNoReplace}
-	client.downloadPreviewImage(task, filepath.Join(root, "first.vpk"))
-	if got, err := os.ReadFile(filepath.Join(root, "first.png")); err != nil || !bytes.Equal(got, body.Bytes()) {
+	path, err := client.fetchCover(t.Context(), source, root, nil)
+	if err != nil || filepath.Ext(path) != ".png" {
+		t.Fatalf("downloaded preview: %q err=%v", path, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, body.Bytes()) {
 		t.Fatalf("preview: %v bytes=%d", err, len(got))
 	}
-	client.downloadPreviewImage(task, filepath.Join(root, "second.vpk"))
-	task.policy = ""
-	task.PreviewUrl = "https://other.invalid/image"
-	client.downloadPreviewImage(task, filepath.Join(root, "third.vpk"))
+	if _, err := client.fetchCover(t.Context(), source, root, nil); err == nil {
+		t.Fatal("followed redirect")
+	}
+	if _, err := client.fetchCover(t.Context(), "https://other.invalid/image", root, nil); err == nil {
+		t.Fatal("accepted untrusted source")
+	}
 	if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 || calls != 2 {
 		t.Fatalf("entries=%v calls=%d err=%v", entries, calls, err)
 	}

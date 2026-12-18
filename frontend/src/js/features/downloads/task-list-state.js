@@ -11,14 +11,27 @@ function compareTaskCreation(a, b) {
   return taskIdOrder.compare(numericTaskId.test(a.id) ? a.id : "", numericTaskId.test(b.id) ? b.id : "");
 }
 
+// A cover can still advance after the VPK has stopped. Its events must not
+// supersede a newer VPK snapshot (including removal), or vice versa.
+function withNewerCover(task, update) {
+  if (update?.cover_sequence == null || update.cover_sequence <= (task.cover_sequence ?? -1)) return task;
+  const merged = { ...task };
+  for (const [key, value] of Object.entries(update)) {
+    if (key.startsWith("cover_")) merged[key] = value;
+  }
+  return merged;
+}
+
 // Events received after a refresh started are newer than that refresh's snapshot.
 export function createTaskListStore() {
   const entries = new Map();
   let revision = 0;
   let requestSequence = 0;
+  let pendingCovers;
 
   return {
     beginRefresh() {
+      pendingCovers = new Map();
       return { request: ++requestSequence, revision };
     },
     applySnapshot(tasks, token) {
@@ -29,10 +42,14 @@ export function createTaskListStore() {
         const id = String(task.id);
         present.add(id);
         const entry = entries.get(id);
-        if (!entry || entry.revision <= token.revision) {
-          entries.set(id, { task: { ...task, id }, revision: token.revision });
+        if (entry && entry.revision > token.revision) {
+          entry.task = withNewerCover(entry.task, task);
+        } else {
+          const current = withNewerCover({ ...task, id }, entry?.task ?? pendingCovers?.get(id));
+          entries.set(id, { task: current, revision: token.revision });
         }
       }
+      pendingCovers = null;
       for (const [id, entry] of entries) {
         if (!present.has(id) && entry.revision <= token.revision) entries.delete(id);
       }
@@ -41,8 +58,24 @@ export function createTaskListStore() {
     upsert(task) {
       if (task?.id == null) return null;
       const id = String(task.id);
-      const merged = { ...entries.get(id)?.task, ...task, id };
+      const previous = entries.get(id)?.task ?? pendingCovers?.get(id);
+      const merged = withNewerCover({ ...entries.get(id)?.task, ...task, id }, previous);
       entries.set(id, { task: merged, revision: ++revision });
+      return merged;
+    },
+    updateCover(update) {
+      if (update?.id == null) return null;
+      const id = String(update.id);
+      const entry = entries.get(id);
+      if (!entry) {
+        // A restored task's cover may finish during the first GetDownloadTasks.
+        // Never recreate a cleared task from a cover notification alone.
+        if (pendingCovers) pendingCovers.set(id, withNewerCover(pendingCovers.get(id) || {}, update));
+        return null;
+      }
+      const merged = withNewerCover(entry.task, update);
+      if (merged === entry.task) return null;
+      entry.task = merged;
       return merged;
     },
     get(id) {

@@ -1,14 +1,9 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"net/http"
 	"os"
@@ -298,63 +293,6 @@ func (client workshopTransferClient) getFileSize(ctx context.Context, downloadUr
 	}
 
 	return 0, nil
-}
-
-// downloadPreviewImage downloads preview image for the task
-func (client workshopTransferClient) downloadPreviewImage(task *DownloadTask, targetPath string) {
-	if task.PreviewUrl == "" || (task.policy != "" && !isWorkshopMCPDownloadURL(task.PreviewUrl)) {
-		return
-	}
-
-	preview := newWorkshopDownloadClient(nil, 10*time.Second, task.policy != "")
-	if client.proxied {
-		if !network.IsWorkshopImageURL(task.PreviewUrl) {
-			return
-		}
-		preview.Transport = client.Transport
-		preview.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	}
-	resp, err := preview.Get(task.PreviewUrl)
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return
-	}
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return
-	}
-
-	// 根据实际内容格式确定扩展名
-	imgExt := ".jpg"
-	_, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if client.proxied && err != nil {
-		return
-	}
-	if err == nil {
-		switch format {
-		case "png":
-			imgExt = ".png"
-		case "gif":
-			imgExt = ".gif"
-		case "jpeg":
-			imgExt = ".jpg"
-		}
-	}
-
-	vpkExt := filepath.Ext(targetPath)
-	imgPath := strings.TrimSuffix(targetPath, vpkExt) + imgExt
-
-	out, err := openWorkshopDownloadSidecar(imgPath, task.policy != mcpWorkshopNoReplace)
-	if err != nil {
-		return
-	}
-	defer out.Close()
-
-	out.Write(data)
 }
 
 // handleArchiveExtraction handles auto extraction for archive files

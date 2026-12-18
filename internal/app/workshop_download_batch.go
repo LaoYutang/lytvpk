@@ -193,6 +193,15 @@ func (a *App) prepareDownloadRestarts(ids []string, mode downloadRestartMode, re
 			result.Failures = append(result.Failures, DownloadBatchFailure{ID: task.ID, Error: err.Error()})
 			continue
 		}
+		if next.coverJob == nil && isVPKDownloadTaskPath(next.Filename) && next.CoverStatus != "ready" {
+			if next.PreviewUrl == "" {
+				next.CoverStatus = ""
+			} else if next.CoverStatus != "failed" || next.PreviewUrl != task.PreviewUrl {
+				next.CoverStatus = "pending"
+				next.CoverError = ""
+			}
+			next.CoverSequence++
+		}
 		ready = append(ready, task)
 	}
 	if len(ready) == 0 {

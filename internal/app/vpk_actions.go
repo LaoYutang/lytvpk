@@ -109,6 +109,7 @@ func (a *App) setVPKEnabledLocked(filePath string, target *bool, move func(strin
 		return "", err
 	}
 	a.moveModUpdateIgnore(filePath, newPath)
+	a.updateCompletedDownloadTaskPath(filePath, newPath)
 
 	// 删除旧路径的缓存
 	a.vpkCache.Delete(filePath)
@@ -123,6 +124,9 @@ func (a *App) setVPKEnabledLocked(filePath string, target *bool, move func(strin
 }
 
 func (a *App) moveVPKWithSidecars(src, dst string) error {
+	if err := checkTaskCoverMove(src, dst); err != nil {
+		return err
+	}
 	if err := os.Rename(src, dst); err != nil {
 		return err
 	}
@@ -148,6 +152,8 @@ func (a *App) MoveWorkshopToAddons(filePath string) error {
 }
 
 func (a *App) ToggleVPKVisibility(filePath string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	dir := filepath.Dir(filePath)
 	filename := filepath.Base(filePath)
 
@@ -167,12 +173,10 @@ func (a *App) ToggleVPKVisibility(filePath string) (string, error) {
 		return "", fmt.Errorf("目标文件已存在: %s", newFilename)
 	}
 
-	err := os.Rename(filePath, newPath)
-	if err != nil {
+	if err := a.moveVPKWithSidecars(filePath, newPath); err != nil {
 		return "", err
 	}
-	// 同步重命名同名图片
-	a.handleSidecarFile(filePath, newPath, "move")
+	a.updateCompletedDownloadTaskPath(filePath, newPath)
 	a.moveModUpdateIgnore(filePath, newPath)
 
 	return newPath, nil

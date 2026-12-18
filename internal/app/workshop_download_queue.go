@@ -26,6 +26,12 @@ func (m *TaskManager) pauseQueuedLocked(task *DownloadTask) {
 
 func (m *TaskManager) pauseLocked(task *DownloadTask) {
 	task.Speed = ""
+	if task.coverJob != nil {
+		task.coverJob.cancel()
+	} else if task.CoverStatus == "pending" {
+		task.CoverStatus = "paused"
+		task.CoverSequence++
+	}
 	if task.queued != nil {
 		m.pauseQueuedLocked(task)
 		return

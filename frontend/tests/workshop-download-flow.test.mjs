@@ -196,6 +196,16 @@ test("proxy download ignores IP selection and preserves the original URL", async
   assert.equal(calls.tasks[0].optimized, false);
 });
 
+test("parsed thumbnails are submitted using the original cover source without loopback tokens", async () => {
+  const source = "https://images.steamusercontent.com/ugc/test.jpg?x=1&y=2";
+  const details = item("123456");
+  details.preview_url = `http://127.0.0.1:8888/thumbnail?token=secret&url=${encodeURIComponent(source)}`;
+  applyWorkshopGroups([{ root_id: "123456", main: details, items: [details] }]);
+  assert.equal(await downloadWorkshopFile(), 1);
+  assert.equal(calls.tasks[0].details.preview_url, source);
+  assert.match(details.preview_url, /thumbnail/, "the workshop view's own metadata is unchanged");
+});
+
 test("download locks the button synchronously and snapshots direct URL and config before waiting", async () => {
   const selection = Promise.withResolvers();
   globalThis.__workshopFlowTest.IsSelectingIP = () => selection.promise;

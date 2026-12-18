@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { setWorkshopInstallationState } from "../src/js/features/workshop/installed.js";
+import { EventsOn } from "../wailsjs/runtime/runtime.js";
 
 const moduleUrl = new URL("../src/js/features/downloads/task-list.js", import.meta.url).href;
 const dependencies = {
@@ -27,7 +28,7 @@ const hooks = registerHooks({
   },
 });
 const {
-  refreshTaskList, updateTaskInList, updateTaskProgress, subscribeToDownloadTasks, setupTaskGroups,
+  refreshTaskList, updateTaskInList, updateTaskProgress, updateTaskCover, subscribeToDownloadTasks, setupTaskGroups, setupTaskEvents,
 } = await import(moduleUrl);
 hooks.deregister();
 
@@ -932,4 +933,213 @@ test("a task can gain a workshop ID later without duplicating its installation b
   updateTaskInList({ id: "identity", workshop_id: "123456" });
   assert.equal(row.querySelector(".workshop-installed-badge"), badge);
   assert.equal(document.querySelectorAll("[data-installed-workshop-id]").length, 1);
+});
+
+const clickButton = (button) => button.listeners.get("click")({ stopPropagation() {} });
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+function subscribeTaskEvents() {
+  const events = new Map();
+  window.runtime = { EventsOnMultiple(name, listener, max) {
+    assert.equal(max, -1);
+    events.set(name, listener);
+  } };
+  setupTaskEvents(EventsOn);
+  return (name, data) => events.get(name)(data);
+}
+
+test("a cover uses its own bytes and ring and never loads an online preview or cache", async () => {
+  let reads = 0;
+  window.go = { app: { App: { GetDownloadCover: () => { reads++; } } } };
+  snapshot = [task("parallel", {
+    status: "downloading", progress: 64, downloaded_size: 640, total_size: 1000, speed: "12 MB/s",
+    preview_url: "https://images.steamusercontent.com/ugc/image.jpg",
+    cover_status: "downloading", cover_downloaded_size: 6 * 1024 ** 2, cover_total_size: 20 * 1024 ** 2,
+    cover_sequence: 1,
+  }), task("none", { preview_url: "http://127.0.0.1:8888/proxy?token=x&url=y" })];
+  await refreshTaskList();
+  const row = byId("task-parallel");
+  const preview = row.querySelector(".task-preview");
+  const ring = row.querySelector(".task-cover-ring");
+  const size = row.querySelector(".task-cover-size");
+  const mainSize = row.querySelector(".task-size").textContent;
+  assert.equal(readyImage(preview), undefined);
+  assert.match(ring.style.background, /30%/);
+  assert.equal(size.textContent, "6 / 20 MB");
+  assert.match(mainSize, /12 MB\/s/);
+  assert.equal(row.querySelector(".cancel-cover-btn").hidden, true);
+  assert.equal(byId("task-none").querySelector(".task-cover-info").hidden, true);
+  assert.equal(readyImage(byId("task-none").querySelector(".task-preview")), undefined);
+  updateTaskCover({
+    id: "parallel", status: "completed", progress: 100, speed: "", cover_sequence: 2,
+    cover_status: "downloading", cover_downloaded_size: 864 * 1024, cover_total_size: 0,
+  });
+  assert.equal(ring.classList.contains("is-indeterminate"), true);
+  assert.equal(ring.style.background, "");
+  assert.equal(size.textContent, "已下载 864 KB");
+  assert.equal(row.querySelector(".task-percent").textContent, "64%");
+  assert.equal(row.querySelector(".task-size").textContent, mainSize);
+  assert.equal(row.dataset.status, "downloading");
+  assert.equal(reads, 0);
+  assert.equal(refreshes, 0);
+  assert.deepEqual(counts(), ["2", "2", "0", "0", "0"]);
+});
+
+function readyImage(preview) {
+  return preview.firstElementChild?.src;
+}
+
+test("late cover cancellation and retry only affect the installed task's cover, not groups or selection", async (t) => {
+  const actions = [];
+  const retryGate = Promise.withResolvers();
+  const emit = (cover_status, cover_sequence, extra = {}) =>
+    updateTaskCover({ id: "independent", cover_status, cover_sequence, ...extra });
+  window.go = { app: { App: {
+    CancelDownloadCover(id) { actions.push(["cancel", id]); emit("cancelled", 2); },
+    async RetryDownloadCover(id) { actions.push(["retry", id]); await retryGate.promise; emit("downloading", 3); },
+    GetDownloadCover(id) { actions.push(["read", id]); return "data:image/png;base64,YQ=="; },
+  } } };
+  globalThis.__taskListTest.RetryDownloadTask = () => assert.fail("VPK should never be retried");
+  snapshot = [task("independent", {
+    status: "downloading", cover_status: "downloading", cover_sequence: 1,
+    file_path: "D:/addons/test.vpk", workshop_id: "123456",
+  })];
+  await refreshTaskList();
+  const totals = [];
+  t.after(subscribeToDownloadTasks((ids) => totals.push(ids.length)));
+  const row = byId("task-independent");
+  updateTaskInList({ id: "independent", status: "completed", progress: 100 });
+  flushFrames();
+  assert.deepEqual(visible(), []);
+  click("task-group-completed");
+  panelReplays.length = 0;
+  assert.equal(row.querySelector(".task-status").textContent, "VPK 已完成");
+  assert.equal(row.querySelector(".task-cover-label").textContent, "封面下载中");
+  assert.equal(row.querySelector(".task-completed-actions").hidden, false);
+  const cancel = row.querySelector(".cancel-cover-btn");
+  const retry = row.querySelector(".retry-cover-btn");
+  assert.equal(cancel.hidden, false);
+  await clickButton(cancel);
+  assert.equal(cancel.hidden, true);
+  assert.equal(retry.hidden, false);
+  const pending = clickButton(retry);
+  assert.equal(retry.disabled, true);
+  await clickButton(retry);
+  retryGate.resolve();
+  await pending;
+  assert.equal(retry.hidden, true);
+  assert.equal(cancel.hidden, false);
+  emit("failed", 4, { cover_error: "网络连接中断" });
+  assert.equal(row.querySelector(".task-cover-label").textContent, "封面下载失败");
+  assert.equal(row.querySelector(".task-cover-info").title, "网络连接中断");
+  assert.equal(retry.hidden, false);
+  assert.equal(row.querySelector(".retry-task-btn").hidden, true);
+  assert.equal(refreshes, 1);
+  assert.deepEqual(actions, [["cancel", "independent"], ["retry", "independent"]]);
+  emit("completed", 6, { cover_error: "", cover_available: true, cover_revision: 1 });
+  emit("downloading", 5);
+  await settle();
+  assert.equal(row.querySelector(".task-cover-label").textContent, "封面已下载");
+  assert.equal(readyImage(row.querySelector(".task-preview")), "data:image/png;base64,YQ==");
+  assert.equal(row.querySelector(".task-percent").textContent, "100%");
+  assert.equal(refreshes, 2, "one file refresh after installation, one after the new sidecar arrived");
+  assert.deepEqual(visible(), ["task-independent"]);
+  assert.deepEqual(counts(), ["1", "0", "1", "0", "0"]);
+  assert.deepEqual(totals, [1]);
+  assert.equal(byId("task-group-completed")["aria-pressed"], "true");
+  assert.equal(panelReplays.length, 0);
+  assert.equal(requests, 1);
+});
+
+test("a failed cover update keeps the previous local image throughout retry and late callbacks", async () => {
+  const publish = subscribeTaskEvents();
+  const oldImage = "data:image/png;base64,b2xk";
+  const newImage = "data:image/png;base64,bmV3";
+  const delayedRead = Promise.withResolvers();
+  let reads = 0;
+  let retries = 0;
+  const emit = (cover_status, cover_sequence, cover_revision) =>
+    publish("task_cover_updated", { id: "updating", cover_status, cover_sequence, cover_revision, cover_available: true });
+  window.go = { app: { App: {
+    GetDownloadCover() { reads++; return reads === 1 ? oldImage : reads === 2 ? delayedRead.promise : newImage; },
+    RetryDownloadCover() { retries++; emit("downloading", 3, 1); },
+  } } };
+  snapshot = [task("updating", {
+    status: "completed", update_target: { path: "D:/addons/old.vpk" }, cover_status: "downloading",
+    cover_sequence: 1, cover_revision: 1, cover_available: true, cover_has_previous: true,
+  })];
+  await refreshTaskList();
+  await settle();
+  click("task-group-all");
+  const row = byId("task-updating");
+  const preview = row.querySelector(".task-preview");
+  assert.equal(readyImage(preview), oldImage);
+  emit("failed", 2, 1);
+  assert.equal(row.querySelector(".task-cover-label").textContent, "封面更新失败");
+  assert.equal(row.querySelector(".task-cover-size").textContent, "已保留旧封面");
+  await clickButton(row.querySelector(".retry-cover-btn"));
+  emit("downloading", 4, 1);
+  emit("ready", 5, 1);
+  assert.equal(retries, 1);
+  assert.equal(reads, 1);
+  assert.equal(readyImage(preview), oldImage);
+  emit("completed", 6, 2);
+  assert.equal(readyImage(preview), oldImage, "keep old art while the replacement is decoding");
+  emit("completed", 7, 3);
+  await settle();
+  delayedRead.resolve(oldImage);
+  await settle();
+  assert.equal(readyImage(preview), newImage);
+  assert.equal(reads, 3);
+  assert.equal(refreshes, 1);
+  assert.equal(byId("task-group-all")["aria-pressed"], "true");
+});
+
+test("validated staged previews are local and a paused or cancelled VPK cannot restart the cover", async () => {
+  const publish = subscribeTaskEvents();
+  const image = "data:image/png;base64,c3RhZ2Vk";
+  let reads = 0;
+  window.go = { app: { App: { GetDownloadCover() { return ++reads === 1 ? image : "https://example.test/image"; } } } };
+  publish("task_updated", task("staged", { status: "downloading", cover_status: "downloading", cover_sequence: 1 }));
+  flushFrames();
+  const row = byId("task-staged");
+  const preview = row.querySelector(".task-preview");
+  const ready = { id: "staged", cover_status: "ready", cover_sequence: 2, cover_revision: 1, cover_available: true };
+  publish("task_cover_updated", ready);
+  publish("task_cover_updated", ready);
+  publish("task_progress", { id: "staged", progress: 73, cover_sequence: 1, cover_status: "downloading", cover_available: false });
+  await settle();
+  assert.equal(readyImage(preview), image);
+  assert.equal(row.querySelector(".task-percent").textContent, "73%");
+  assert.equal(reads, 1);
+  assert.equal(row.dataset.status, "downloading");
+  assert.equal(refreshes, 0);
+  updateTaskInList({ id: "staged", status: "paused", cover_status: "failed", cover_sequence: 3 });
+  assert.equal(row.querySelector(".task-cover-label").textContent, "封面保存失败");
+  assert.equal(row.querySelector(".task-cover-size").textContent, "已保留暂存图");
+  assert.equal(row.querySelector(".retry-cover-btn").hidden, true);
+  updateTaskInList({ id: "staged", status: "cancelled", cover_status: "cancelled", cover_available: false, cover_sequence: 4 });
+  assert.equal(row.querySelector(".retry-cover-btn").hidden, true);
+  assert.equal(readyImage(preview), undefined);
+  updateTaskInList({ id: "staged", status: "downloading", cover_status: "ready", cover_available: true, cover_revision: 2, cover_sequence: 5 });
+  await settle();
+  assert.equal(readyImage(preview), undefined, "remote URLs returned in place of local data must not be displayed");
+});
+
+test("a snapshot beating the corresponding Wails event refreshes installed files once per transition", async () => {
+  const publish = subscribeTaskEvents();
+  window.go = { app: { App: { GetDownloadCover: () => "data:image/png;base64,YQ==" } } };
+  const downloading = task("raced", { status: "downloading", cover_status: "downloading", cover_sequence: 1 });
+  const installed = { ...downloading, status: "completed", progress: 100 };
+  const complete = { ...installed, cover_status: "completed", cover_sequence: 2, cover_available: true };
+  snapshot = [downloading];
+  await refreshTaskList();
+  snapshot = [installed];
+  await refreshTaskList();
+  publish("task_updated", installed);
+  assert.equal(refreshes, 1);
+  snapshot = [complete];
+  await refreshTaskList();
+  publish("task_cover_updated", complete);
+  await refreshTaskList();
+  assert.equal(refreshes, 2);
 });

@@ -136,12 +136,7 @@ import {
   applyWorkshopGroups,
 } from "./downloads/workshop-modal.js";
 import { initDownloadsPage, selectDownloadsTab } from "./downloads/downloads-page.js";
-import {
-  refreshTaskList,
-  updateTaskInList,
-  updateTaskProgress,
-  setupClearCompletedTasks,
-} from "./downloads/task-list.js";
+import { setupTaskEvents, setupClearCompletedTasks } from "./downloads/task-list.js";
 import { setupWorkshopHistory } from "./downloads/workshop-history.js";
 import { openSetTagsModal, setupTagModalListeners } from "./file-list/tags.js";
 import {
@@ -1157,17 +1152,7 @@ function setupWailsEvents() {
 
   EventsOn("error", handleError);
 
-  EventsOn("task_updated", (task) => {
-    updateTaskInList(task);
-  });
-
-  EventsOn("task_progress", (task) => {
-    updateTaskProgress(task);
-  });
-
-  EventsOn("tasks_cleared", () => {
-    refreshTaskList();
-  });
+  setupTaskEvents(EventsOn);
 
   EventsOn("panel_upload_task_updated", (task) => {
     updatePanelUploadTaskInList(task);

@@ -54,6 +54,9 @@ type WorkshopDetailsResult struct {
 }
 
 type DownloadTask struct {
+	CoverProgress
+	coverFiles     coverCheckpoint
+	coverJob       *coverJob
 	ID             string           `json:"id"`
 	WorkshopID     string           `json:"workshop_id"`
 	Title          string           `json:"title"`
@@ -85,10 +88,12 @@ type DownloadTask struct {
 
 // TaskManager manages download tasks
 type TaskManager struct {
-	mu      sync.RWMutex
-	tasks   map[string]*DownloadTask
-	waiting list.List
-	running int
+	mu           sync.RWMutex
+	tasks        map[string]*DownloadTask
+	waiting      list.List
+	running      int
+	coverWaiting list.List
+	coverRunning int
 }
 
 var taskManager = &TaskManager{
@@ -101,7 +106,7 @@ func (a *App) HasActiveDownloads() bool {
 	defer taskManager.mu.RUnlock()
 
 	for _, task := range taskManager.tasks {
-		if task.Status == "downloading" || task.Status == "pending" || task.Status == "selecting_ip" || task.Status == "pausing" || task.Status == "cancelling" || task.Status == "paused" || task.Status == "finalizing" {
+		if task.coverJob != nil || task.Status == "downloading" || task.Status == "pending" || task.Status == "selecting_ip" || task.Status == "pausing" || task.Status == "cancelling" || task.Status == "paused" || task.Status == "finalizing" {
 			return true
 		}
 	}
@@ -144,6 +149,7 @@ func (a *App) CancelDownloadTask(taskID string) error {
 		a.downloadPersistMu.Unlock()
 		return fmt.Errorf("task cannot be cancelled while %s", status)
 	}
+	a.stopCoverLocked(task, "cancelled")
 	taskManager.mu.Unlock()
 	// Commit the cancellation marker before deleting the partial file. On a
 	// crash between these steps, startup sees a cancelled task and cleans it.
@@ -296,6 +302,9 @@ func prepareDownloadRestart(next *DownloadTask, currentRoot string, retry bool) 
 }
 
 func (m *TaskManager) enqueueRestartLocked(task, next *DownloadTask) {
+	if task.CoverSequence == next.CoverSequence || (task.CoverSequence+1 == next.CoverSequence && task.coverJob == nil) {
+		task.CoverProgress, task.coverFiles = next.CoverProgress, next.coverFiles
+	}
 	if next.UpdateTarget != nil {
 		task.UpdateAttempt, task.FinishedAt = next.UpdateAttempt, next.FinishedAt
 		task.FileUrl, task.PreviewUrl, task.TotalSize = next.FileUrl, next.PreviewUrl, next.TotalSize

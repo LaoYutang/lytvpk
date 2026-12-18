@@ -122,6 +122,8 @@ func (a *App) loadDownloadTasks() error {
 				task.Notice = "补记 MOD 更新记录失败：" + err.Error()
 			}
 		}
+		task.coverFiles = record.Cover
+		a.restoreTaskCover(&task)
 		restored[task.ID] = &task
 	}
 	taskManager.mu.Lock()
