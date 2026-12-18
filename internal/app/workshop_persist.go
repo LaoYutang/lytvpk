@@ -27,6 +27,7 @@ type persistedDownloadTransfer struct {
 }
 
 type persistedDownloadTask struct {
+	Cover       coverCheckpoint            `json:"cover,omitzero"`
 	Task        DownloadTask               `json:"task"`
 	RootDir     string                     `json:"root_dir"`
 	Policy      workshopDownloadPolicy     `json:"workshop_download_policy,omitempty"`

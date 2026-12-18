@@ -86,7 +86,7 @@ func (a *App) installModUpdate(task *DownloadTask, tempPath string) error {
 		if err != nil || !incoming.Mode().IsRegular() || incoming.Size() == 0 {
 			return errors.New("VPK 替换失败，下载文件不可用")
 		}
-		if err := a.installDownloadedWorkshopFile(task, task.rootDir, tempPath, path); err != nil {
+		if err := a.installDownloadedWorkshopFileLocked(task, task.rootDir, tempPath, path); err != nil {
 			return fmt.Errorf("VPK 替换失败：%w", err)
 		}
 		pending = &pendingUpdateMeta{Size: incoming.Size(), Modified: incoming.ModTime().UnixNano(), InstalledAt: time.Now().UTC().Format(time.RFC3339Nano)}

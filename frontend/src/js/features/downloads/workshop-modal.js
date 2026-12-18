@@ -2,7 +2,7 @@ import { switchAppPage } from "../../core/ui-shell.js";
 import { appendInstalledBadge } from "../workshop/installed.js";
 import { showError, showNotification, showInfo } from "../../core/toast.js";
 import { getConfig } from "../../core/config.js";
-import { getWorkshopRoute, isCurrentWorkshopRoute, subscribeWorkshopRouteChange, isWorkshopProxyEnabled, workshopImageURL } from "../../core/workshop-connection.js";
+import { getWorkshopRoute, isCurrentWorkshopRoute, subscribeWorkshopRouteChange, isWorkshopProxyEnabled, originalWorkshopImageURL, workshopImageURL } from "../../core/workshop-connection.js";
 import { escapeHtml } from "../../core/utils.js";
 import { createWorkshopRequestError } from "../workshop/request-error.js";
 import { refreshTaskList } from "./task-list.js";
@@ -581,7 +581,10 @@ function bindWorkshopResultEvents(result) {
 
 async function startDownloadItems(items, successMessage, button) {
   if (button && submittingButtons.has(button)) return 0;
-  const downloadableItems = items.filter(isDownloadableDetail).map((item) => ({ ...item }));
+  const downloadableItems = items.filter(isDownloadableDetail).map((item) => ({
+    ...item,
+    preview_url: originalWorkshopImageURL(item.preview_url),
+  }));
   if (downloadableItems.length === 0) {
     showError("没有可下载的文件");
     return 0;

@@ -73,6 +73,8 @@ type MoveResult struct {
 
 // MoveVpkFiles 移动多个VPK文件及其关联的sidecar文件到指定目录
 func (a *App) MoveVpkFiles(filePaths []string, destDir string) (MoveResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	result := MoveResult{}
 
 	// 确保目标目录存在
@@ -98,7 +100,7 @@ func (a *App) MoveVpkFiles(filePaths []string, destDir string) (MoveResult, erro
 		baseName := strings.TrimSuffix(srcPath, ext)
 
 		// 常见的图片扩展名
-		imageExts := []string{".jpg", ".png", ".jpeg", ".bmp"}
+		imageExts := []string{".jpg", ".png", ".jpeg", ".bmp", ".gif"}
 		for _, imgExt := range imageExts {
 			imgSrc := baseName + imgExt
 			if _, err := os.Stat(imgSrc); err == nil {
@@ -123,6 +125,7 @@ func (a *App) MoveVpkFiles(filePaths []string, destDir string) (MoveResult, erro
 			}
 		}
 
+		a.updateCompletedDownloadTaskPath(srcPath, destPath)
 		result.SuccessCount++
 	}
 

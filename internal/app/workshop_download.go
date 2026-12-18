@@ -8,6 +8,7 @@ import (
 	"mime"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -19,6 +20,11 @@ var downloadTaskSequence atomic.Uint64
 
 func (a *App) StartDownloadTask(details WorkshopFileDetails, useOptimizedIP bool) string {
 	task := newDownloadTask(details, a.GetRootDirectory(), useOptimizedIP)
+	a.mu.RLock()
+	if old, _ := a.findExistingWorkshopModLocked(filepath.Join(task.rootDir, filepath.Base(task.Filename)), task.WorkshopID, task.rootDir); old != "" {
+		task.rememberLocalCover(old)
+	}
+	a.mu.RUnlock()
 
 	var failure string
 	a.downloadExitMu.Lock()
@@ -71,7 +77,7 @@ func newDownloadTask(details WorkshopFileDetails, rootDir string, useOptimizedIP
 		WorkshopID:     details.PublishedFileId,
 		Title:          title,
 		Filename:       filename,
-		PreviewUrl:     details.PreviewUrl,
+		PreviewUrl:     strings.TrimSpace(details.PreviewUrl),
 		FileUrl:        details.FileUrl,
 		Description:    details.Description,
 		UseOptimizedIP: useOptimizedIP,
@@ -136,6 +142,7 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 		updateStatus("failed", "Root directory not set")
 		return
 	}
+	a.startTaskCover(task, proxy)
 	if task.pendingMeta != nil {
 		// A previous attempt already installed the file. Retry only its metadata.
 		if !a.beginDownloadFinalizing(ctx, task) {
@@ -193,7 +200,7 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 			updateStatus("failed", err.Error())
 			return
 		}
-		client.downloadPreviewImage(task, task.UpdateTarget.Path)
+
 		completed = true
 	}
 
@@ -295,9 +302,6 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 			task.transfer = nil
 			taskManager.mu.Unlock()
 
-			// Download preview image
-			client.downloadPreviewImage(task, targetPath)
-
 			// Auto extract for archives
 			a.handleArchiveExtraction(task, targetPath, downloadRoot, updateStatus)
 
@@ -380,8 +384,6 @@ func (a *App) processDownloadTask(ctx context.Context, task *DownloadTask, downl
 	task.transfer = nil
 	taskManager.mu.Unlock()
 
-	// 尝试下载预览图作为同名文件
-	client.downloadPreviewImage(task, targetPath)
 	targetPath = a.finishWorkshopDownloadInstall(task, targetPath, downloadRoot)
 
 	ext := strings.ToLower(filepath.Ext(targetPath))
@@ -444,70 +446,56 @@ func (a *App) findExistingWorkshopModLocked(newFilePath, workshopID, downloadRoo
 	return oldFilePath, oldLocation
 }
 
-// replaceExistingMod 下载完成后，查找同workshopId的旧mod并替换
-// 将新文件移动到旧mod所在目录，删才旧文件及其关联文件
-func (a *App) replaceExistingMod(newFilePath string, workshopID string, downloadRoot string) string {
-	a.mu.RLock()
-	oldFilePath, oldLocation := a.findExistingWorkshopModLocked(newFilePath, workshopID, downloadRoot)
-	a.mu.RUnlock()
-
-	if oldFilePath == "" {
+// Keep the previous local artwork attached to a relocated MOD. A different
+// name in the destination must never be overwritten by a late sidecar.
+func (a *App) replaceExistingMod(newFilePath, workshopID, downloadRoot string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	old, location := a.findExistingWorkshopModLocked(newFilePath, workshopID, downloadRoot)
+	if old == "" || sameDownloadTaskPath(old, newFilePath) {
 		return newFilePath
 	}
-
-	log.Printf("发玏同ID旧Mod: %s (位置: %s)，准勇替换", oldFilePath, oldLocation)
-
-	// 标换旧mod位置确定目录
-	var targetDir string
-	switch oldLocation {
-	case "disabled":
-		targetDir = filepath.Join(downloadRoot, "disabled")
-	case "workshop":
-		targetDir = filepath.Join(downloadRoot, "workshop")
-	default:
-		targetDir = downloadRoot
+	target := newFilePath
+	if location == "disabled" || location == "workshop" {
+		target = filepath.Join(downloadRoot, location, filepath.Base(newFilePath))
 	}
-
-	// 删才旧文件及其关联文件（.meta, 预览图）
-	oldBase := strings.TrimSuffix(oldFilePath, filepath.Ext(oldFilePath))
-	for _, ext := range []string{filepath.Ext(oldFilePath), ".meta", ".jpg", ".png", ".jpeg", ".gif"} {
-		if ext == "" {
-			continue
+	if !sameDownloadTaskPath(target, newFilePath) {
+		if !sameDownloadTaskPath(old, target) {
+			if _, err := os.Lstat(target); !os.IsNotExist(err) {
+				return newFilePath
+			}
 		}
-		associatePath := oldBase + ext
-		if err := os.Remove(associatePath); err != nil && !os.IsNotExist(err) {
-			log.Printf("删才旧关联文件失败: %s, %v", associatePath, err)
+		if err := os.Rename(newFilePath, target); err != nil {
+			log.Printf("移动新 MOD 失败: %v", err)
+			return newFilePath
 		}
-	}
-
-	// 移动新文件到目录目录
-	newFilename := filepath.Base(newFilePath)
-	targetPath := filepath.Join(targetDir, newFilename)
-
-	// 如果目录目录与旧mod目录目录目录，无需移动
-	if filepath.Dir(newFilePath) == targetDir {
-		log.Printf("新文件圂目录目录: %s", targetPath)
-		return targetPath
-	}
-
-	if err := os.Rename(newFilePath, targetPath); err != nil {
-		log.Printf("移动新文件到目彗目录失败: %s -> %s, %v", newFilePath, targetPath, err)
-		return newFilePath
-	}
-
-	// 同旦移动新文件的关联文件（.meta, 预览图）
-	newBase := strings.TrimSuffix(newFilePath, filepath.Ext(newFilePath))
-	targetBase := strings.TrimSuffix(targetPath, filepath.Ext(targetPath))
-	for _, ext := range []string{".meta", ".jpg", ".png", ".jpeg", ".gif"} {
-		srcPath := newBase + ext
-		dstPath := targetBase + ext
-		if _, err := os.Stat(srcPath); err == nil {
-			if err := os.Rename(srcPath, dstPath); err != nil {
-				log.Printf("移动关聚文件失败: %s -> %s, %v", srcPath, dstPath, err)
+		if _, err := os.Stat(GetMetaFilePath(newFilePath)); err == nil {
+			if err := os.Rename(GetMetaFilePath(newFilePath), GetMetaFilePath(target)); err != nil {
+				log.Printf("移动工坊信息失败: %v", err)
 			}
 		}
 	}
-
-	log.Printf("已替捩旧Mod，新文件位罎: %s", targetPath)
-	return targetPath
+	if !sameDownloadTaskPath(old, target) {
+		for _, ext := range coverExts {
+			from, to := sidecarPath(old, ext), sidecarPath(target, ext)
+			if _, err := os.Lstat(from); err != nil {
+				continue
+			}
+			if err := commitDropFile(from, to); err != nil {
+				log.Printf("保留原封面于 %s: %v", from, err)
+				continue
+			}
+			if runtime.GOOS != "windows" { // Windows moved the source; other platforms linked it.
+				if err := os.Remove(from); err != nil && !os.IsNotExist(err) {
+					log.Printf("清理旧封面失败: %v", err)
+				}
+			}
+		}
+		for _, path := range []string{old, GetMetaFilePath(old)} {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				log.Printf("清理旧 MOD 文件失败: %v", err)
+			}
+		}
+	}
+	return target
 }

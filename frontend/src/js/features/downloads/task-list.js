@@ -1,7 +1,6 @@
 import { showError, showNotification } from "../../core/toast.js";
 import { showConfirmModal } from "../modals/confirm.js";
 import { appState } from "../state.js";
-import { subscribeWorkshopProxyChange, workshopImageURL } from "../../core/workshop-connection.js";
 import { appendInstalledBadge, normalizeWorkshopID, updateInstalledBadge } from "../workshop/installed.js";
 import { refreshFilesKeepFilter } from "../file-list/filters.js";
 import { renameFile } from "../file-list/operations.js";
@@ -13,6 +12,7 @@ import {
   ClearCompletedTasks,
 } from "../../../../wailsjs/go/app/App";
 import { createTaskListStore } from "./task-list-state.js";
+import { createTaskCover } from "./task-cover.js";
 import {
   animateTaskGroupChange, batchPauseMessage, batchResultMessage, bindTaskGroups,
   taskBatchAction, taskGroup, taskGroupEmptyMessage, updateTaskGroups,
@@ -35,13 +35,12 @@ const taskChangeListeners = new Set();
 let publishedTaskIds = "";
 let renderFrame = null;
 
-subscribeWorkshopProxyChange(() => {
-  const container = document.getElementById("download-tasks-list");
-  for (const row of container?.children || []) {
-    const record = rowRecords.get(row);
-    if (record) patchTaskElement(row, record.task);
-  }
-});
+export function setupTaskEvents(EventsOn) {
+  EventsOn("task_updated", updateTaskInList);
+  EventsOn("task_progress", updateTaskProgress);
+  EventsOn("task_cover_updated", updateTaskCover);
+  EventsOn("tasks_cleared", refreshTaskList);
+}
 
 export function setupTaskGroups() {
   selectedGroup = "active";
@@ -96,10 +95,14 @@ export function refreshTaskList() {
   if (!document.getElementById("download-tasks-list")) return Promise.resolve();
   const token = taskStore.beginRefresh();
   return Promise.resolve().then(() => GetDownloadTasks()).then((tasks) => {
+    // The snapshot can arrive just ahead of its corresponding completion event.
+    // Only rescan for transitions of known tasks, not the initial history.
+    const previous = (tasks || []).map((task) => taskStore.get(task?.id)).filter(Boolean);
     if (taskStore.applySnapshot(tasks, token)) {
       publishTaskIds();
       flushTaskRender();
       notifyTaskChange();
+      if (previous.some((prior) => filesChanged(prior, taskStore.get(prior.id)))) refreshFilesKeepFilter();
     }
   }).catch((err) => {
     console.error("Failed to refresh tasks:", err);
@@ -127,7 +130,10 @@ function renderTaskList() {
   const tasks = taskStore.values();
   const activeIds = new Set(tasks.map((task) => `task-${task.id}`));
   for (const child of Array.from(container.children)) {
-    if (!activeIds.has(child.id) && !child.classList.contains("empty-tasks")) child.remove();
+    if (!activeIds.has(child.id) && !child.classList.contains("empty-tasks")) {
+      rowRecords.get(child)?.cover.dispose();
+      child.remove();
+    }
   }
   let previous = null;
   for (const task of tasks) {
@@ -218,6 +224,9 @@ export function createTaskIcon(kind) {
     pause: ["M8 5v14M16 5v14"],
     resume: ["m8 5 12 7-12 7z"],
     download: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5M12 15V3"],
+    image: ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z", "M10 8.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0", "m21 15-5-5L5 21"],
+    completed: ["M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0", "m8 12 2.7 2.7L16 9.4"],
+    warning: ["M10.3 4.5 2.5 18A2 2 0 0 0 4.2 21h15.6a2 2 0 0 0 1.7-3L13.7 4.5a2 2 0 0 0-3.4 0Z", "M12 9v4m0 3h.01"],
   };
   for (const pathData of paths[kind]) {
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -237,10 +246,10 @@ function createActionButton(kind, title, classes) {
 }
 
 export function createTaskElement(task) {
-  const row = createNode("div", "task-item", "padding: 10px; gap: 10px; align-items: center;");
+  const row = createNode("div", "task-item");
   row.id = `task-${task.id}`;
-  const preview = createNode("div", "task-preview", "width: 50px; height: 50px; flex-shrink: 0; border-radius: 4px; overflow: hidden;");
-  const content = createNode("div", "task-content", "flex: 1; min-width: 0;");
+  const cover = createTaskCover(task.id, { createTaskIcon, formatBytes, showError });
+  const content = createNode("div", "task-content");
   const heading = createNode("div", "", "display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px;");
   const title = createNode("span", "task-title", "font-weight: bold; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;");
   const controls = createNode("div", "", "display: flex; align-items: center; gap: 5px; flex-shrink: 0;");
@@ -263,8 +272,10 @@ export function createTaskElement(task) {
   const error = createNode("div", "task-error", "color: #f44336; font-size: 11px; margin-top: 2px; overflow-wrap: anywhere;");
   const notice = createNode("div", "task-notice", "color: var(--text-secondary); font-size: 11px; margin-top: 2px; overflow-wrap: anywhere;");
   content.append(heading, filename, bar, progress, notice, error);
-  row.append(preview, content);
-  const record = { task, preview, content, title, controls, status, copy, pause, resume, cancel, retry, filename, fill, size, percent, notice, error, previewUrl: null, completedActions: null, installedBadge: null };
+  const footer = createNode("div", "task-footer");
+  footer.appendChild(cover.info);
+  row.append(cover.preview, content, footer);
+  const record = { task, cover, footer, title, controls, status, copy, pause, resume, cancel, retry, filename, fill, size, percent, notice, error, completedActions: null, installedBadge: null };
   rowRecords.set(row, record);
   copy.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -326,9 +337,9 @@ function patchTaskElement(row, task) {
   const labels = { pending: "排队中", selecting_ip: "优选线路中...", downloading: "下载中", pausing: "正在暂停...", cancelling: "正在取消...", failing: "正在结束...", paused: "已暂停", finalizing: "正在完成...", completed: "已完成", failed: "失败", cancelled: "已取消" };
   record.title.textContent = task.title || "";
   record.title.title = task.title || "";
-  record.filename.textContent = task.update_target ? `MOD 更新 · ${task.update_target.path}` : task.filename || "";
+  record.filename.textContent = task.update_target ? `MOD 更新 · ${task.file_path || task.update_target.path}` : task.filename || "";
   if (task.update_target && task.status === "finalizing") labels.finalizing = "正在替换";
-  record.status.textContent = labels[task.status] || task.status || "";
+  record.vpkLabel = labels[task.status] || task.status || "";
   record.status.style.color = colors[task.status] || "#666";
   record.fill.style.backgroundColor = colors[task.status] || "#ccc";
   record.pause.hidden = !["downloading", "pending", "selecting_ip", "pausing"].includes(task.status);
@@ -340,32 +351,16 @@ function patchTaskElement(row, task) {
   record.pause.setAttribute("aria-label", record.pause.title);
   record.notice.textContent = task.notice || "";
   record.notice.hidden = !task.notice;
-  const previewUrl = workshopImageURL(safePreviewUrl(task.preview_url));
-  if (record.previewUrl !== previewUrl) {
-    record.previewUrl = previewUrl;
-    if (record.previewUrl) {
-      const image = createNode("img", "", "width: 100%; height: 100%; object-fit: cover;");
-      image.src = record.previewUrl;
-      image.alt = "";
-      record.preview.replaceChildren(image);
-    } else {
-      const fallback = createNode("div", "", "width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: var(--text-tertiary); background: var(--bg-surface);");
-      const icon = createTaskIcon("download");
-      icon.setAttribute("width", "24");
-      icon.setAttribute("height", "24");
-      fallback.appendChild(icon);
-      record.preview.replaceChildren(fallback);
-    }
-  }
   const showCompletedActions = task.status === "completed" && Boolean(getCompletedTaskFilePathCandidate(task));
   if (showCompletedActions && !record.completedActions) {
     record.completedActions = createCompletedTaskActions(() => record.task);
-    record.content.appendChild(record.completedActions);
+    record.footer.appendChild(record.completedActions);
   }
   if (record.completedActions) {
     record.completedActions.hidden = !showCompletedActions;
     record.completedActions.style.display = showCompletedActions ? "" : "none";
   }
+  patchTaskCover(record, task);
   patchTaskProgress(record, task);
 }
 
@@ -514,13 +509,10 @@ async function runBatchAction(action) {
   }
 }
 
-function safePreviewUrl(value) {
-  try {
-    const url = new URL(value);
-    return ["http:", "https:"].includes(url.protocol) ? url.href : "";
-  } catch {
-    return "";
-  }
+function patchTaskCover(record, task) {
+  record.status.textContent = (task.cover_status ? "VPK " : "") + record.vpkLabel;
+  record.cover.update(task);
+  record.footer.hidden = record.cover.info.hidden && (!record.completedActions || record.completedActions.hidden);
 }
 
 function patchTaskProgress(record, task) {
@@ -675,7 +667,25 @@ export function updateTaskInList(task) {
   if (row) patchTaskElement(row, merged);
   if (!row || previous?.status !== merged.status) queueTaskRender();
   notifyTaskChange(merged, previous);
-  if (merged.status === "completed" && previous?.status !== "completed") refreshFilesKeepFilter();
+  if (filesChanged(previous, merged)) refreshFilesKeepFilter();
+}
+
+function filesChanged(previous, task) {
+  if (task?.status !== "completed") return false;
+  if (previous?.status !== "completed") return true;
+  return task.cover_status === "completed" && task.cover_available && previous.cover_status !== "completed";
+}
+
+// Cover-only events never change VPK state, the selected group or counters.
+export function updateTaskCover(update) {
+  const previous = taskStore.get(update?.id);
+  const task = taskStore.updateCover(update);
+  if (!task) return;
+  if (filesChanged(previous, task)) refreshFilesKeepFilter();
+  const record = rowRecords.get(document.getElementById(`task-${task.id}`));
+  if (!record) return;
+  record.task = task;
+  patchTaskCover(record, task);
 }
 
 export function updateTaskProgress(task) {
@@ -683,6 +693,7 @@ export function updateTaskProgress(task) {
   if (previous && stoppedProgressStatuses.has(previous.status)) return;
   const merged = taskStore.upsert(task);
   if (!merged) return;
+  if (filesChanged(previous, merged)) refreshFilesKeepFilter();
   notifyTaskChange(merged, previous);
   if (!previous) publishTaskIds();
   const row = document.getElementById(`task-${merged.id}`);
@@ -691,6 +702,7 @@ export function updateTaskProgress(task) {
     patchTaskElement(row, merged);
     queueTaskRender();
   } else if (record) {
+    if (record.task.cover_sequence !== merged.cover_sequence) patchTaskCover(record, merged);
     record.task = merged;
     patchTaskProgress(record, merged);
   } else queueTaskRender();

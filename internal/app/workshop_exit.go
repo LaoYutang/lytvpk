@@ -82,6 +82,15 @@ func (a *App) pauseDownloadsForExit(ctx context.Context) error {
 	a.downloadExitRequested = true
 	taskManager.mu.Lock()
 	changed := requestPauseDownloadsForExitLocked()
+	for _, t := range taskManager.tasks {
+		if t.coverJob != nil {
+			state := "paused"
+			if t.Status == "completed" || t.Status == "finalizing" {
+				state = "cancelled"
+			}
+			a.stopCoverLocked(t, state)
+		}
+	}
 	taskManager.mu.Unlock()
 	a.downloadExitMu.Unlock()
 
@@ -95,7 +104,7 @@ func (a *App) pauseDownloadsForExit(ctx context.Context) error {
 	defer ticker.Stop()
 	for {
 		taskManager.mu.RLock()
-		active := false
+		active := taskManager.coverRunning != 0
 		for _, task := range taskManager.tasks {
 			switch task.Status {
 			case "pending", "selecting_ip", "downloading", "pausing", "cancelling", "failing", "finalizing":

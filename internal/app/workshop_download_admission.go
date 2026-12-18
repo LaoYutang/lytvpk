@@ -109,8 +109,18 @@ func (a *App) admitMCPWorkshopDownload(ctx context.Context, task *DownloadTask) 
 // The caller holds downloadExitMu and downloadPersistMu. Do not expose the
 // candidate to another entry point or a dispatcher until its write succeeds.
 func (a *App) saveNewDownloadLocked(ctx context.Context, task *DownloadTask) error {
+	if isVPKDownloadTaskPath(task.Filename) {
+		if task.PreviewUrl != "" {
+			task.CoverStatus = "pending"
+		}
+		if task.UpdateTarget != nil {
+			task.rememberLocalCover(task.UpdateTarget.Path)
+		} else if !task.CoverAvailable {
+			task.rememberLocalCover(filepath.Join(task.rootDir, filepath.Base(task.Filename)))
+		}
+	}
 	records := append(a.snapshotDownloadTasks(), persistedDownloadTask{
-		Task: *task, RootDir: task.rootDir, Policy: task.policy,
+		Task: *task, RootDir: task.rootDir, Policy: task.policy, Cover: task.coverFiles,
 	})
 	if err := ctx.Err(); err != nil {
 		return err
@@ -135,7 +145,7 @@ func activeWorkshopDownloadID(request *DownloadTask, desktop bool) string {
 
 	var existing string
 	for _, task := range taskManager.tasks {
-		if !isActiveWorkshopDownload(task.Status) || !sameDownloadTaskPath(task.rootDir, request.rootDir) {
+		if (!isActiveWorkshopDownload(task.Status) && task.coverJob == nil) || !sameDownloadTaskPath(task.rootDir, request.rootDir) {
 			continue
 		}
 		// Keep the desktop's ordinary admission policy while protecting an
@@ -144,7 +154,7 @@ func activeWorkshopDownloadID(request *DownloadTask, desktop bool) string {
 			if !conflictsWithUpdate(*task.UpdateTarget, task.rootDir, request) {
 				continue
 			}
-		} else if normalizeModUpdateID(task.WorkshopID) != id || (desktop && task.policy == "") {
+		} else if normalizeModUpdateID(task.WorkshopID) != id || (desktop && task.policy == "" && task.PreviewUrl == "" && request.PreviewUrl == "") {
 			continue
 		}
 		if existing == "" || task.ID < existing {
@@ -184,13 +194,28 @@ func (a *App) workshopDownloadPathWouldReplaceLocked(root, id, targetPath string
 }
 
 func (a *App) installDownloadedWorkshopFile(task *DownloadTask, root, tempPath, targetPath string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.installDownloadedWorkshopFileLocked(task, root, tempPath, targetPath)
+}
+
+func (a *App) installDownloadedWorkshopFileLocked(task *DownloadTask, root, tempPath, targetPath string) error {
+	// Pin the incoming file identity before any other download can reuse
+	// the same final pathname. Renaming it does not change its file ID.
+	if isVPKDownloadTaskPath(targetPath) {
+		stamp := stampCoverFile(tempPath)
+		if stamp.info != nil {
+			stamp.Ext = ".vpk"
+		}
+		taskManager.mu.Lock()
+		task.coverFiles.Installed = stamp
+		taskManager.mu.Unlock()
+	}
 	if task.policy != mcpWorkshopNoReplace {
 		return os.Rename(tempPath, targetPath)
 	}
 
-	a.mu.RLock()
 	replaces := a.workshopDownloadPathWouldReplaceLocked(root, task.WorkshopID, targetPath)
-	a.mu.RUnlock()
 	if replaces {
 		return errMCPWorkshopReplacementConfirmation
 	}

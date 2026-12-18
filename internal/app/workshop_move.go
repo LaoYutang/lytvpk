@@ -116,7 +116,7 @@ func (a *App) MoveWorkshopFilesToAddons(filePaths []string) (WorkshopTransferRes
 		// write over an existing destination.
 		needsMeta := metaEnabled && !item.MetaSaved && len(item.Warnings) == 0
 		a.emitWorkshopTransferProgress(completed, result.EligibleCount, item.Name, "thumbnail", "正在移动缩略图")
-		item.Warnings = append(item.Warnings, moveWorkshopThumbnails(item.SourcePath, item.TargetPath)...)
+
 		result.WarningCount += len(item.Warnings)
 		result.Items = append(result.Items, item)
 		itemIndex := len(result.Items) - 1
@@ -211,6 +211,8 @@ func (a *App) moveWorkshopVPKToAddons(filePath string) (WorkshopTransferItemResu
 		}
 	}
 
+	item.Warnings = append(item.Warnings, moveWorkshopThumbnails(filePath, newPath)...)
+	a.updateCompletedDownloadTaskPath(filePath, newPath)
 	cache.File.Path = newPath
 	cache.File.Location = "root"
 	cache.File.Enabled = true

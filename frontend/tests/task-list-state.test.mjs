@@ -80,3 +80,39 @@ test("progress patches preserve task metadata and snapshots can refresh it later
   assert.equal(store.get("1").title, "renamed");
   assert.equal(store.get("1").progress, 20);
 });
+
+test("cover and VPK snapshots reconcile independent streams, including startup and late progress", () => {
+  const store = createTaskListStore();
+  const first = store.beginRefresh();
+  const pending = { id: "1", cover_status: "pending", cover_sequence: 1 };
+  const ready = { id: "1", cover_status: "ready", cover_available: true, cover_sequence: 3 };
+  store.updateCover(ready);
+  store.updateCover(pending);
+  assert.equal(store.get("1"), undefined);
+  store.applySnapshot([{ ...pending, status: "downloading" }], first);
+  assert.equal(store.get("1").cover_status, "ready");
+  const duringProgress = store.beginRefresh();
+  store.upsert({ ...pending, status: "completed", progress: 100 });
+  assert.equal(store.get("1").cover_status, "ready", "a delayed VPK event cannot regress a cover");
+  store.applySnapshot([{ ...ready, cover_status: "completed", cover_sequence: 4, status: "downloading" }], duringProgress);
+  assert.equal(store.get("1").status, "completed");
+  assert.equal(store.get("1").cover_status, "completed");
+  const clearing = store.beginRefresh();
+  store.updateCover({ id: "1", cover_sequence: 5, cover_revision: 2, status: "downloading", progress: 0 });
+  assert.equal(store.get("1").progress, 100);
+  store.applySnapshot([], clearing);
+  store.updateCover(ready);
+  assert.equal(store.get("1"), undefined, "a cover-only notification cannot resurrect cleared tasks");
+});
+
+test("a cover event while refreshing cannot supersede a VPK install in the snapshot", () => {
+  const store = createTaskListStore();
+  const vpk = { id: "2", status: "downloading", cover_status: "downloading", cover_sequence: 1 };
+  store.upsert(vpk);
+  const request = store.beginRefresh();
+  store.updateCover({ id: "2", cover_status: "failed", cover_sequence: 3 });
+  store.applySnapshot([{ ...vpk, status: "completed" }], request);
+  assert.equal(store.get("2").status, "completed");
+  assert.equal(store.get("2").cover_status, "failed");
+  assert.equal(store.updateCover({ id: "2", cover_status: "downloading", cover_sequence: 2 }), null);
+});

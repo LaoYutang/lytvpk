@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"vpk-manager/internal/network"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -125,6 +126,21 @@ func (a *App) finishDownloadRun(task *DownloadTask, completed bool) bool {
 	if task.UpdateTarget != nil && (task.Status == "completed" || task.Status == "failed") {
 		task.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
+	switch task.Status {
+	case "paused":
+		a.stopCoverLocked(task, "paused")
+	case "cancelled":
+		a.stopCoverLocked(task, "cancelled")
+	case "completed":
+		if task.CoverStatus == "ready" && task.coverJob == nil {
+			a.queueCoverLocked(task, network.WorkshopProxyConfig{})
+		}
+	case "failed":
+		if task.CoverStatus == "pending" && task.coverJob == nil {
+			task.CoverStatus = "paused"
+			task.CoverSequence++
+		}
+	}
 	finished := *task
 	taskManager.mu.Unlock()
 	if finished.UpdateTarget != nil {
@@ -197,6 +213,9 @@ func (a *App) ClearCompletedTasks() {
 	taskManager.mu.Lock()
 
 	for id, t := range taskManager.tasks {
+		if t.coverJob != nil {
+			continue
+		}
 		if t.Status == "completed" || t.Status == "failed" || t.Status == "cancelled" {
 			if message := retain[id]; message != "" {
 				t.Notice = message
@@ -212,6 +231,10 @@ func (a *App) ClearCompletedTasks() {
 					continue
 				}
 				t.transfer = nil
+			}
+			if err := a.discardStagedCover(t); err != nil {
+				log.Printf("清理暂存封面失败: %v", err)
+				continue
 			}
 			delete(taskManager.tasks, id)
 		}
@@ -265,13 +288,31 @@ func (a *App) updateCompletedDownloadTaskPath(oldPath string, newPath string) {
 	for _, task := range taskManager.tasks {
 		if task.Status == "completed" && sameDownloadTaskPath(task.FilePath, oldPath) {
 			task.FilePath = newPath
+			if task.CoverAvailable {
+				task.CoverRevision++
+				task.CoverSequence++
+			}
 			updatedTasks = append(updatedTasks, *task)
 		}
 	}
 	taskManager.mu.Unlock()
 
 	for i := range updatedTasks {
-		a.emitDownloadTaskEvent("task_updated", &updatedTasks[i])
+		a.notifyDownloadTask("task_updated", &updatedTasks[i])
+	}
+	if len(updatedTasks) > 0 && a.configDir != "" { // Caller holds a.mu. Do not invert the restart lock order.
+		if a.downloadPersistMu.TryLock() {
+			defer a.downloadPersistMu.Unlock()
+			if err := a.persistDownloadTasksNowLocked(); err != nil {
+				log.Printf("保存任务新路径失败: %v", err)
+			}
+			return
+		}
+		time.AfterFunc(0, func() {
+			if err := a.persistDownloadTasksNow(); err != nil {
+				log.Printf("保存任务新路径失败: %v", err)
+			}
+		})
 	}
 }
 
