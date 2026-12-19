@@ -17,7 +17,6 @@ import {
 } from "./vtf.js";
 
 const RESOLUTION_PRESETS = [1024, 768, 720, 512, 256, 128, 64, 32, 16, 8, 4];
-const ACCEPTED_FILES = "image/*,.tga";
 const SPRAY_IMPORT_EXTENSIONS = new Set([
   ".png",
   ".jpg",
@@ -140,19 +139,10 @@ function createImportPanel() {
   panel.append(panelTitle("素材", "导入帧、动画或批量素材"));
 
   const primaryBtn = button("spray-primary-import-btn", "btn btn-primary", "选择素材");
-  const primaryInput = input("file", "spray-primary-input");
-  primaryInput.accept = ACCEPTED_FILES;
-  primaryInput.multiple = true;
-  primaryInput.classList.add("hidden");
-
   const batchBtn = button("spray-batch-import-btn", "btn btn-secondary", "批量导入");
-  const batchInput = input("file", "spray-batch-input");
-  batchInput.accept = ACCEPTED_FILES;
-  batchInput.multiple = true;
-  batchInput.classList.add("hidden");
 
   const buttonRow = el("div", "spray-import-buttons");
-  buttonRow.append(primaryBtn, batchBtn, primaryInput, batchInput);
+  buttonRow.append(primaryBtn, batchBtn);
 
   const list = el("div", "spray-project-list");
   list.id = "spray-project-list";
@@ -236,14 +226,9 @@ function createMipmapControls() {
   row.append(label, customSelectInput("spray-mipmap-level", []));
 
   const actions = el("div", "spray-mipmap-actions");
-  const inputEl = input("file", "spray-mipmap-input");
-  inputEl.accept = ACCEPTED_FILES;
-  inputEl.multiple = true;
-  inputEl.classList.add("hidden");
   actions.append(
     button("spray-mipmap-import-btn", "btn btn-secondary", "替换 Mipmap"),
-    button("spray-mipmap-clear-btn", "btn btn-secondary", "清除替换"),
-    inputEl
+    button("spray-mipmap-clear-btn", "btn btn-secondary", "清除替换")
   );
   wrap.append(row, actions);
   return wrap;
@@ -269,27 +254,15 @@ function bindStaticEvents() {
   });
   refs.settingsPanel?.addEventListener("scroll", () => closeSprayDropdowns());
 
-  refs.primaryImportBtn.addEventListener("click", () => refs.primaryInput.click());
-  refs.batchImportBtn.addEventListener("click", () => refs.batchInput.click());
-  refs.primaryInput.addEventListener("change", async () => {
-    await importPrimaryFiles(refs.primaryInput.files);
-    refs.primaryInput.value = "";
-  });
-  refs.batchInput.addEventListener("change", async () => {
-    await importBatchFiles(refs.batchInput.files);
-    refs.batchInput.value = "";
-  });
+  refs.primaryImportBtn.addEventListener("click", () => selectSprayFiles(importPrimaryFiles));
+  refs.batchImportBtn.addEventListener("click", () => selectSprayFiles(importBatchFiles));
 
   refs.prevBtn.addEventListener("click", () => moveFrame(-1));
   refs.nextBtn.addEventListener("click", () => moveFrame(1));
   refs.playBtn.addEventListener("click", togglePlayback);
   refs.saveVTFBtn.addEventListener("click", saveSprayVTF);
   refs.saveVMTBtn.addEventListener("click", saveSprayVMT);
-  refs.mipmapImportBtn.addEventListener("click", () => refs.mipmapInput.click());
-  refs.mipmapInput.addEventListener("change", async () => {
-    await importMipmapOverride(refs.mipmapInput.files);
-    refs.mipmapInput.value = "";
-  });
+  refs.mipmapImportBtn.addEventListener("click", () => selectSprayFiles(importMipmapOverride));
   refs.mipmapClearBtn.addEventListener("click", clearMipmapOverride);
   document.addEventListener("click", (event) => {
     if (!event.target.closest(".spray-select-dropdown, .spray-combo-field, .spray-select-menu")) {
@@ -402,6 +375,17 @@ function enforceMipmapSizeLimit(showMessage) {
   refs.mipmaps.checked = false;
   if (showMessage) {
     showNotification("当前尺寸、格式或采样设置不符合原版 Mipmaps 规则", "info");
+  }
+}
+
+// 使用原生多选框，避免 WebView2 的文件输入框关闭时恢复焦点导致程序退出。
+async function selectSprayFiles(importFiles) {
+  try {
+    const payloads = await callApp("SelectSprayImportFiles");
+    if (!payloads?.length) return;
+    await importFiles(sprayPayloadsToFiles(payloads));
+  } catch (error) {
+    showError("导入喷漆素材失败: " + formatError(error));
   }
 }
 
@@ -857,9 +841,7 @@ function collectRefs() {
     settingsPanel: document.querySelector("#spray-tool-modal .spray-settings-panel"),
     closeBtn: document.getElementById("spray-tool-close"),
     primaryImportBtn: document.getElementById("spray-primary-import-btn"),
-    primaryInput: document.getElementById("spray-primary-input"),
     batchImportBtn: document.getElementById("spray-batch-import-btn"),
-    batchInput: document.getElementById("spray-batch-input"),
     projectList: document.getElementById("spray-project-list"),
     previewCanvas: document.getElementById("spray-preview-canvas"),
     previewMeta: document.getElementById("spray-preview-meta"),
@@ -876,7 +858,6 @@ function collectRefs() {
     mipmapLevel: document.getElementById("spray-mipmap-level"),
     mipmapImportBtn: document.getElementById("spray-mipmap-import-btn"),
     mipmapClearBtn: document.getElementById("spray-mipmap-clear-btn"),
-    mipmapInput: document.getElementById("spray-mipmap-input"),
     singleFrame: document.getElementById("spray-single-frame"),
     singleFrameCount: document.getElementById("spray-single-frame-count"),
     format: document.getElementById("spray-format"),

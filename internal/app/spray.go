@@ -59,6 +59,19 @@ type SprayInstallResult struct {
 	PackedFiles int               `json:"packedFiles"`
 }
 
+func (a *App) SelectSprayImportFiles() ([]SprayImportFilePayload, error) {
+	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择喷漆素材",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "喷漆素材", Pattern: "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tga"},
+		},
+	})
+	if err != nil || len(paths) == 0 {
+		return nil, err
+	}
+	return a.LoadSprayImportFiles(paths)
+}
+
 func (a *App) LoadSprayImportFiles(paths []string) ([]SprayImportFilePayload, error) {
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("没有可导入的喷漆素材")
