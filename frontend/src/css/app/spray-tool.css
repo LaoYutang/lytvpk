@@ -82,6 +82,9 @@
 
 .spray-import-buttons .btn {
   flex: 1 1 120px;
+  /* 固定按钮的命中区域，避免悬停上移和按下回弹时指针脱离底边。 */
+  transform: none;
+  animation: none;
 }
 
 .spray-project-list {
