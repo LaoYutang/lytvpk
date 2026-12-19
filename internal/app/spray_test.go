@@ -139,3 +139,27 @@ func TestLoadSprayImportFilesRejectsVideo(t *testing.T) {
 		t.Fatal("expected video import to be rejected")
 	}
 }
+
+func TestLoadSprayImportFilesPreservesSelectionOrder(t *testing.T) {
+	dir := t.TempDir()
+	paths := []string{filepath.Join(dir, "二.JPG"), filepath.Join(dir, "一.png")}
+	for i, path := range paths {
+		if err := os.WriteFile(path, []byte{byte(i)}, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	files, err := (&App{}).LoadSprayImportFiles(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != len(paths) {
+		t.Fatalf("got %d files, want %d", len(files), len(paths))
+	}
+	for i, mime := range []string{"image/jpeg", "image/png"} {
+		if files[i].Name != filepath.Base(paths[i]) || files[i].Type != mime ||
+			files[i].Base64 != base64.StdEncoding.EncodeToString([]byte{byte(i)}) {
+			t.Fatalf("unexpected payload at index %d: %+v", i, files[i])
+		}
+	}
+}
