@@ -199,9 +199,9 @@ func (a *App) moveWorkshopVPKToAddons(filePath string) (WorkshopTransferItemResu
 
 	// Moving an existing installation must not reset its download date.
 	// Only Steam copies without a usable sidecar need a fresh detail lookup.
-	if meta, err := LoadWorkshopMeta(filePath); err == nil && meta != nil &&
-		meta.WorkshopID == cache.File.WorkshopID && protocol.IsValidWorkshopID(meta.WorkshopID) {
-		if _, ok := modUpdateBaseline(meta); ok {
+	if meta, err := LoadWorkshopMeta(filePath); err == nil && meta != nil {
+		_, installed := modUpdateBaseline(meta)
+		if meta.Manual != nil || (installed && meta.WorkshopID == cache.File.WorkshopID && protocol.IsValidWorkshopID(meta.WorkshopID)) {
 			if err := moveFile(GetMetaFilePath(filePath), GetMetaFilePath(newPath)); err != nil {
 				item.Warnings = append(item.Warnings, fmt.Sprintf("移动工坊信息失败: %v", err))
 			} else {
@@ -216,7 +216,7 @@ func (a *App) moveWorkshopVPKToAddons(filePath string) (WorkshopTransferItemResu
 	cache.File.Path = newPath
 	cache.File.Location = "root"
 	cache.File.Enabled = true
-	cache.File.WorkshopID = resolveLocalWorkshopID(a.rootDir, newPath, cache.MetaWorkshopID, cache.File.AddonURL0)
+	cache.resolveWorkshopID(a.rootDir, newPath)
 	a.vpkCache.Delete(filePath)
 	a.vpkCache.Store(newPath, cache)
 	log.Printf("文件已转移: %s -> %s", filePath, newPath)
@@ -280,12 +280,10 @@ func (a *App) processWorkshopTransferMeta(result *WorkshopTransferResult, tasks 
 			if err != nil {
 				warning = fmt.Sprintf("获取工坊信息失败 %s: %v", task.workshopID, err)
 			} else {
-				meta, writeErr := SaveWorkshopDetailMeta(task.targetPath, task.workshopID, detail)
-				if writeErr != nil {
+				if writeErr := a.saveTransferredWorkshopMeta(task, detail); writeErr != nil {
 					warning = fmt.Sprintf("写入 meta 失败 %s: %v", task.workshopID, writeErr)
 				} else {
 					metaSaved = true
-					a.applyWorkshopMetaToCache(task.targetPath, meta)
 				}
 			}
 		}
@@ -320,15 +318,19 @@ func (a *App) processWorkshopTransferMeta(result *WorkshopTransferResult, tasks 
 	wg.Wait()
 }
 
-func (a *App) applyWorkshopMetaToCache(filePath string, meta WorkshopMeta) {
-	metaInfo, _ := os.Stat(GetMetaFilePath(filePath))
-
+func (a *App) saveTransferredWorkshopMeta(task workshopMetaTransferTask, detail WorkshopItemDetail) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	filePath := task.targetPath
 	cached, ok := a.vpkCache.Load(filePath)
-	if !ok {
-		return
+	if !ok || !coverVPKInRoot(a.rootDir, filePath) {
+		return errEditStale
 	}
+	meta, err := SaveWorkshopDetailMeta(filePath, task.workshopID, detail)
+	if err != nil {
+		return err
+	}
+	metaInfo, _ := os.Stat(GetMetaFilePath(filePath))
 	cache := cached.(*VPKFileCache)
 	if meta.Title != "" {
 		cache.File.Title = meta.Title
@@ -341,12 +343,14 @@ func (a *App) applyWorkshopMetaToCache(filePath string, meta WorkshopMeta) {
 	}
 	cache.File.WorkshopID = meta.WorkshopID
 	cache.MetaWorkshopID = meta.WorkshopID
+	cache.workshopUnbound = false
 	cache.updateTarget = pendingModUpdate(filePath, &meta)
 	if metaInfo != nil {
 		cache.MetaModTime = metaInfo.ModTime()
 		cache.MetaSize = metaInfo.Size()
 	}
 	a.vpkCache.Store(filePath, cache)
+	return nil
 }
 
 func (a *App) emitWorkshopTransferProgress(current int, total int, name string, phase string, message string) {

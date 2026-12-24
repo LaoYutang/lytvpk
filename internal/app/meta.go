@@ -15,16 +15,26 @@ var workshopMetaMu sync.RWMutex
 
 // WorkshopMeta 存储工坊文件的元数据
 type WorkshopMeta struct {
-	WorkshopID           string `json:"workshop_id"`
-	Title                string `json:"title"`
-	Author               string `json:"author"`
-	Description          string `json:"description"`
-	PreviewURL           string `json:"preview_url"`
-	FileURL              string `json:"file_url"`
-	DownloadedAt         string `json:"downloaded_at"`
-	TimeUpdated          string `json:"time_updated"`                     // 远端最后更新时间（RFC3339）
-	InstalledTimeUpdated string `json:"installed_time_updated,omitempty"` // 已确认安装的工坊版本
-	Unavailable          bool   `json:"unavailable,omitempty"`            // 已失效的待更新项，后续检查仍会复查
+	WorkshopID           string                `json:"workshop_id"`
+	Title                string                `json:"title"`
+	Author               string                `json:"author"`
+	Description          string                `json:"description"`
+	PreviewURL           string                `json:"preview_url"`
+	FileURL              string                `json:"file_url"`
+	DownloadedAt         string                `json:"downloaded_at"`
+	TimeUpdated          string                `json:"time_updated"`                     // 远端最后更新时间（RFC3339）
+	InstalledTimeUpdated string                `json:"installed_time_updated,omitempty"` // 已确认安装的工坊版本
+	TrackingStartedAt    string                `json:"tracking_started_at,omitempty"`    // 仅手动绑定，安装版本未知
+	Unavailable          bool                  `json:"unavailable,omitempty"`            // 已失效的待更新项，后续检查仍会复查
+	Manual               *manualWorkshopFields `json:"lytvpk_manual,omitempty"`
+}
+
+// Manual fields remain visible when automatic Workshop metadata is disabled.
+type manualWorkshopFields struct {
+	Title       bool `json:"title,omitempty"`
+	Author      bool `json:"author,omitempty"`
+	Description bool `json:"description,omitempty"`
+	Unbound     bool `json:"unbound,omitempty"`
 }
 
 // GetMetaFilePath 根据VPK路径计算对应的.meta文件路径
@@ -65,7 +75,11 @@ func SaveWorkshopDetailMeta(filePath string, workshopID string, detail WorkshopI
 		DownloadedAt: time.Now().Format(time.RFC3339),
 		TimeUpdated:  workshopTimeUpdatedRFC3339(detail.TimeUpdated),
 	}
-	return meta, writeWorkshopMeta(filePath, meta)
+	// Transfer details arrive asynchronously. Never overwrite edits made
+	// while the Workshop request was pending.
+	workshopMetaMu.Lock()
+	defer workshopMetaMu.Unlock()
+	return meta, writeWorkshopMetaFileWithReplace(filePath, meta, false)
 }
 
 func writeWorkshopMeta(filePath string, meta WorkshopMeta) error {
@@ -76,6 +90,44 @@ func writeWorkshopMeta(filePath string, meta WorkshopMeta) error {
 
 func writeWorkshopMetaFile(filePath string, meta WorkshopMeta) error {
 	return writeWorkshopMetaFileWithReplace(filePath, meta, true)
+}
+
+// The caller holds workshopMetaMu and is updating the same installation.
+// Keep unrecognized extension fields and exact JSON numbers, including when
+// a background update check finishes during an edit.
+func updateExistingWorkshopMeta(path string, meta WorkshopMeta) error {
+	file := GetMetaFilePath(path)
+	current, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(current, &fields); err != nil {
+		return err
+	}
+	if fields == nil {
+		return errors.New("无法更新空的工坊信息文件")
+	}
+	// These optional fields disappear when a tracked item is installed or
+	// an unavailable Workshop item returns.
+	delete(fields, "tracking_started_at")
+	delete(fields, "unavailable")
+	data, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	var updates map[string]json.RawMessage
+	if err := json.Unmarshal(data, &updates); err != nil {
+		return err
+	}
+	// A version check or installation does not edit creator data or the
+	// user's field preferences. Leave absent keys absent and false intact.
+	for key, value := range updates {
+		if key != "author" && key != "lytvpk_manual" {
+			fields[key] = value
+		}
+	}
+	return replaceModJSONFile(file, fields)
 }
 
 func writeWorkshopMetaFileWithReplace(filePath string, meta WorkshopMeta, replace bool) error {
@@ -174,5 +226,5 @@ func editWorkshopMeta(filePath string, edit func(*WorkshopMeta) bool) error {
 	if err != nil || meta == nil || !edit(meta) {
 		return err
 	}
-	return writeWorkshopMetaFile(filePath, *meta)
+	return updateExistingWorkshopMeta(filePath, *meta)
 }

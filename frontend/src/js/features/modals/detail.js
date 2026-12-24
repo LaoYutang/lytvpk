@@ -2,11 +2,31 @@ import { appState } from "../state.js";
 import { createTextElement, formatFileSize, getLocationDisplayName } from "../../core/utils.js";
 import { GetVPKPreviewImage, ParseWorkshopID } from "../../../../wailsjs/go/app/App";
 import { handleProtocolWorkshop } from "../workshop/workshop-browser.js";
+import { openMetaEditor } from "./meta-editor.js";
 
 let currentDetailFile = null;
 let detailOpener = null;
+let detailPreview = null;
+let cancelEditor = null;
+
+export function setupDetailEditor(refreshFiles) {
+  const entry = document.getElementById("edit-entry");
+  entry.addEventListener("click", () => {
+    if (cancelEditor || !currentDetailFile) return;
+    const file = currentDetailFile;
+    cancelEditor = openMetaEditor(file, detailPreview, refreshFiles, (saved) => {
+      cancelEditor = null;
+      if (saved && !showFileDetail(file.path, detailOpener)) {
+        closeModal();
+        return;
+      }
+      entry.focus({ preventScroll: true });
+    });
+  });
+}
 
 export function showFileDetail(filePath, opener = null) {
+  if (cancelEditor && !cancelEditor()) return false;
   const file =
     appState.vpkFiles.find((f) => f.path === filePath) ??
     appState.allVpkFiles.find((f) => f.path === filePath);
@@ -17,7 +37,8 @@ export function showFileDetail(filePath, opener = null) {
   currentDetailFile = file;
   detailOpener = opener;
 
-  document.getElementById("detail-file-name").textContent = file.name;
+  const title = document.getElementById("detail-file-name");
+  title.textContent = title.title = file.name;
   document.getElementById("detail-name").textContent = file.name;
   document.getElementById("detail-size").textContent = formatFileSize(file.size);
   document.getElementById("detail-location").textContent = getLocationDisplayName(file.location);
@@ -31,10 +52,11 @@ export function showFileDetail(filePath, opener = null) {
   previewImage.style.display = "none";
 
   if (file.previewImage) {
+    detailPreview = Promise.resolve(file.previewImage);
     previewImage.src = file.previewImage;
     previewImage.style.display = "block";
   } else {
-    GetVPKPreviewImage(file.path)
+    detailPreview = GetVPKPreviewImage(file.path)
       .then((imgData) => {
         if (currentDetailFile !== file) return;
         if (imgData) {
@@ -43,6 +65,7 @@ export function showFileDetail(filePath, opener = null) {
         } else {
           previewSection.classList.add("hidden");
         }
+        return imgData;
       })
       .catch((err) => {
         if (currentDetailFile !== file) return;
@@ -165,6 +188,7 @@ export function showFileDetail(filePath, opener = null) {
 }
 
 function handleConflictDetailKeydown(event) {
+  if (cancelEditor) return;
   if (event.key !== "Escape" && event.key !== "Tab") return;
   const modal = document.getElementById("file-detail-modal");
   // 退出确认等提示可能临时盖在详情上，此时由最上层处理按键。
@@ -189,10 +213,12 @@ function handleConflictDetailKeydown(event) {
   }
 }
 
-export function closeModal() {
+export function closeModal(event) {
+  if (cancelEditor && (event?.target?.id === "file-detail-modal" || !cancelEditor())) return;
   const modal = document.getElementById("file-detail-modal");
   modal.classList.add("hidden");
   currentDetailFile = null;
+  detailPreview = null;
   if (detailOpener) {
     document.removeEventListener("keydown", handleConflictDetailKeydown, true);
     modal.removeAttribute("aria-modal");

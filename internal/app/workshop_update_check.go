@@ -98,11 +98,12 @@ func (a *App) runModUpdateCheck(fromSetting, force bool) UpdateCheckResult {
 const workshopUpdateBatchSize = 100
 
 type updateCheckFile struct {
-	path         string
-	workshopID   string
-	downloadedAt string
-	installed    string
-	pending      bool
+	path              string
+	workshopID        string
+	downloadedAt      string
+	trackingStartedAt string
+	installed         string
+	pending           bool
 }
 
 type workshopUpdateStatus struct {
@@ -143,7 +144,7 @@ func (a *App) compareModUpdateFiles(run *modUpdateRun, result *UpdateCheckResult
 		var current bool
 		var pending ModUpdateTarget
 		err := editWorkshopMeta(file.path, func(meta *WorkshopMeta) bool {
-			if meta.WorkshopID != file.workshopID || meta.DownloadedAt != file.downloadedAt || meta.InstalledTimeUpdated != file.installed {
+			if meta.WorkshopID != file.workshopID || meta.DownloadedAt != file.downloadedAt || meta.InstalledTimeUpdated != file.installed || meta.TrackingStartedAt != file.trackingStartedAt {
 				return false
 			}
 			installed, _ := modUpdateBaseline(meta)
@@ -220,7 +221,8 @@ func (a *App) pendingWorkshopUpdates(result *UpdateCheckResult, run *modUpdateRu
 		}
 		files[id] = append(files[id], updateCheckFile{
 			path: file.Path, workshopID: file.WorkshopID, downloadedAt: meta.DownloadedAt,
-			installed: meta.InstalledTimeUpdated, pending: pending,
+			trackingStartedAt: meta.TrackingStartedAt,
+			installed:         meta.InstalledTimeUpdated, pending: pending,
 		})
 		return true
 	})

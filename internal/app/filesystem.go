@@ -331,6 +331,8 @@ func (a *App) OpenFileLocation(filePath string) error {
 
 // DeleteVPKFile 删除VPK文件到回收站
 func (a *App) DeleteVPKFile(filePath string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if filePath == "" {
 		return fmt.Errorf("文件路径为空")
 	}
@@ -353,6 +355,8 @@ func (a *App) DeleteVPKFile(filePath string) error {
 
 // DeleteVPKFiles 批量删除VPK文件到回收站
 func (a *App) DeleteVPKFiles(filePaths []string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if len(filePaths) == 0 {
 		return fmt.Errorf("文件列表为空")
 	}

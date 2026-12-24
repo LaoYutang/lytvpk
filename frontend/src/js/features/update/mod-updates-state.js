@@ -6,13 +6,16 @@ export function updatePathKey(path) {
 
 export function updateTarget(row) {
   const { path, workshop_id, version, downloaded_at } = row;
-  return { path, workshop_id, version, downloaded_at };
+  const target = { path, workshop_id, version, downloaded_at };
+  if (row.tracking_started_at) target.tracking_started_at = row.tracking_started_at;
+  return target;
 }
 
 const terminal = new Set(["completed", "failed", "cancelled"]);
 
 function matchesInstall(target, item) {
-  return target.workshop_id === item.workshop_id && target.downloaded_at === item.downloaded_at;
+  return target.workshop_id === item.workshop_id && target.downloaded_at === item.downloaded_at &&
+    (target.tracking_started_at || "") === (item.tracking_started_at || "");
 }
 
 export function canEnqueue(row) {

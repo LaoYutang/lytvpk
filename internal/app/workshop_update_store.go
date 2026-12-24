@@ -253,7 +253,7 @@ func (a *App) moveModUpdateIgnore(src, dst string) {
 	}
 	meta, err := LoadWorkshopMeta(dst)
 	if err != nil || meta == nil || normalizeModUpdateID(meta.WorkshopID) != ignored.WorkshopID ||
-		meta.DownloadedAt != ignored.DownloadedAt {
+		meta.DownloadedAt != ignored.DownloadedAt || meta.TrackingStartedAt != ignored.TrackingStartedAt {
 		return
 	}
 	delete(s.Ignored, oldKey)

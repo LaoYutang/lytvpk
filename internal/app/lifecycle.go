@@ -192,6 +192,11 @@ func (a *App) beginExit(accepted bool, requireIdleDownloads bool) (DownloadExitR
 	return risk, nil
 }
 
+func Shutdown(a *App, ctx context.Context) {
+	a.vpkEdits.shutdown()
+	a.ShutdownMCP(ctx)
+}
+
 func (a *App) finishExit(ctx context.Context) {
 	if err := a.pauseDownloadsForExit(ctx); err != nil {
 		a.failExit(err)
