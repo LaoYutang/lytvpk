@@ -34,6 +34,10 @@ func validUpdateTask(task *DownloadTask) bool {
 			return false
 		}
 	}
+	if t.DownloadedAt == "" && t.TrackingStartedAt != "" {
+		start, err := time.Parse(time.RFC3339, t.TrackingStartedAt)
+		return err == nil && start.Unix() > 0 && version.After(start)
+	}
 	_, err = time.Parse(time.RFC3339, t.DownloadedAt)
 	return err == nil
 }
@@ -69,7 +73,7 @@ func (a *App) installModUpdate(task *DownloadTask, tempPath string) error {
 		return errModUpdateStale
 	}
 	meta, err := readWorkshopMetaFile(path)
-	if err != nil || meta == nil || normalizeModUpdateID(meta.WorkshopID) != task.WorkshopID || meta.DownloadedAt != target.DownloadedAt {
+	if err != nil || meta == nil || normalizeModUpdateID(meta.WorkshopID) != task.WorkshopID || meta.DownloadedAt != target.DownloadedAt || meta.TrackingStartedAt != target.TrackingStartedAt {
 		return errModUpdateStale
 	}
 	version, _ := time.Parse(time.RFC3339, target.Version)
@@ -104,9 +108,15 @@ func (a *App) installModUpdate(task *DownloadTask, tempPath string) error {
 	meta.InstalledTimeUpdated = target.Version
 	meta.Unavailable = false
 	meta.DownloadedAt = pending.InstalledAt
+	meta.TrackingStartedAt = ""
 	meta.FileURL, meta.PreviewURL = task.FileUrl, task.PreviewUrl
-	meta.Title, meta.Description = task.Title, task.Description
-	if err := writeWorkshopMetaFile(path, *meta); err != nil {
+	if meta.Manual == nil || !meta.Manual.Title {
+		meta.Title = task.Title
+	}
+	if meta.Manual == nil || !meta.Manual.Description {
+		meta.Description = task.Description
+	}
+	if err := updateExistingWorkshopMeta(path, *meta); err != nil {
 		return fmt.Errorf("文件已替换，工坊信息保存失败：%w", err)
 	}
 	taskManager.mu.Lock()

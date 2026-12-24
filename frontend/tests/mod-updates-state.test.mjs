@@ -15,6 +15,16 @@ function view(items, tasks = [], history = [], pending = new Set()) {
   return buildModUpdateView({ items, history }, tasks, pending, () => false);
 }
 
+test("manual tracking dates survive queueing and distinguish a later rebinding", () => {
+  const tracked = { ...first, downloaded_at: "", tracking_started_at: "2026-01-13T12:00:00Z" };
+  const rebound = { ...tracked, tracking_started_at: "2026-01-14T12:00:00Z" };
+  const row = view([tracked]).available[0];
+  assert.deepEqual(updateTarget(row), tracked);
+  assert.equal(view([tracked], [task("downloading", tracked)]).count, 0);
+  assert.equal(view([rebound], [task("completed", tracked)]).count, 1);
+  assert.equal(view([rebound], [], [{ ...failed, ...tracked }]).history[0].canRetry, false);
+});
+
 test("only idle, distinct installation targets can be submitted together", () => {
   const v = view([first, { ...first, path: first.path.toUpperCase() }, second, { ...first, path: "D:/addons/three.vpk", ignored: true }]);
   assert.equal(v.count, 2);

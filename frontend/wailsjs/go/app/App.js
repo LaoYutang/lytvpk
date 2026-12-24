@@ -14,6 +14,14 @@ export function AutoDiscoverAddons() {
   return window['go']['app']['App']['AutoDiscoverAddons']();
 }
 
+export function BeginVPKEdit(arg1) {
+  return window['go']['app']['App']['BeginVPKEdit'](arg1);
+}
+
+export function CancelDownloadCover(arg1) {
+  return window['go']['app']['App']['CancelDownloadCover'](arg1);
+}
+
 export function CancelDownloadTask(arg1) {
   return window['go']['app']['App']['CancelDownloadTask'](arg1);
 }
@@ -38,8 +46,16 @@ export function CheckModUpdates() {
   return window['go']['app']['App']['CheckModUpdates']();
 }
 
+export function CheckModUpdatesNow() {
+  return window['go']['app']['App']['CheckModUpdatesNow']();
+}
+
 export function CheckUpdate() {
   return window['go']['app']['App']['CheckUpdate']();
+}
+
+export function ChooseVPKEditImage(arg1) {
+  return window['go']['app']['App']['ChooseVPKEditImage'](arg1);
 }
 
 export function ClearCompletedPanelMapUploads() {
@@ -50,12 +66,20 @@ export function ClearCompletedTasks() {
   return window['go']['app']['App']['ClearCompletedTasks']();
 }
 
+export function ClearModUpdateHistory(arg1) {
+  return window['go']['app']['App']['ClearModUpdateHistory'](arg1);
+}
+
 export function ClearPanelMaps(arg1) {
   return window['go']['app']['App']['ClearPanelMaps'](arg1);
 }
 
 export function ClearWorkshopHistory() {
   return window['go']['app']['App']['ClearWorkshopHistory']();
+}
+
+export function CloseVPKEdit(arg1) {
+  return window['go']['app']['App']['CloseVPKEdit'](arg1);
 }
 
 export function ConfirmPauseDownloadTask(arg1) {
@@ -88,6 +112,10 @@ export function DeleteVPKFiles(arg1) {
 
 export function DoUpdate(arg1) {
   return window['go']['app']['App']['DoUpdate'](arg1);
+}
+
+export function EnqueueModUpdates(arg1) {
+  return window['go']['app']['App']['EnqueueModUpdates'](arg1);
 }
 
 export function ExecuteSnapshotRestore(arg1) {
@@ -202,6 +230,10 @@ export function GetCurrentBestIPOption() {
   return window['go']['app']['App']['GetCurrentBestIPOption']();
 }
 
+export function GetDownloadCover(arg1) {
+  return window['go']['app']['App']['GetDownloadCover'](arg1);
+}
+
 export function GetDownloadExitRisk() {
   return window['go']['app']['App']['GetDownloadExitRisk']();
 }
@@ -232,6 +264,10 @@ export function GetMirrorsWithLatency() {
 
 export function GetModRotation() {
   return window['go']['app']['App']['GetModRotation']();
+}
+
+export function GetModUpdateSnapshot() {
+  return window['go']['app']['App']['GetModUpdateSnapshot']();
 }
 
 export function GetModelStatsScanState() {
@@ -402,6 +438,10 @@ export function LoadSprayImportFiles(arg1) {
   return window['go']['app']['App']['LoadSprayImportFiles'](arg1);
 }
 
+export function LoadVPKEditImage(arg1, arg2, arg3) {
+  return window['go']['app']['App']['LoadVPKEditImage'](arg1, arg2, arg3);
+}
+
 export function LogError(arg1, arg2, arg3) {
   return window['go']['app']['App']['LogError'](arg1, arg2, arg3);
 }
@@ -462,6 +502,10 @@ export function PreviewSnapshotRestore(arg1) {
   return window['go']['app']['App']['PreviewSnapshotRestore'](arg1);
 }
 
+export function QueryVPKEditWorkshop(arg1, arg2) {
+  return window['go']['app']['App']['QueryVPKEditWorkshop'](arg1, arg2);
+}
+
 export function RenameSnapshot(arg1, arg2) {
   return window['go']['app']['App']['RenameSnapshot'](arg1, arg2);
 }
@@ -492,6 +536,10 @@ export function ResumeDownloadTask(arg1) {
 
 export function ResumeDownloadTasks(arg1) {
   return window['go']['app']['App']['ResumeDownloadTasks'](arg1);
+}
+
+export function RetryDownloadCover(arg1) {
+  return window['go']['app']['App']['RetryDownloadCover'](arg1);
 }
 
 export function RetryDownloadTask(arg1) {
@@ -534,6 +582,10 @@ export function SaveSprayVTF(arg1) {
   return window['go']['app']['App']['SaveSprayVTF'](arg1);
 }
 
+export function SaveVPKEdit(arg1, arg2, arg3) {
+  return window['go']['app']['App']['SaveVPKEdit'](arg1, arg2, arg3);
+}
+
 export function SaveWorkshopWatchLaterStorage(arg1) {
   return window['go']['app']['App']['SaveWorkshopWatchLaterStorage'](arg1);
 }
@@ -560,6 +612,10 @@ export function SelectMDMPFile() {
 
 export function SelectPanelMapUploadFiles() {
   return window['go']['app']['App']['SelectPanelMapUploadFiles']();
+}
+
+export function SelectSprayImportFiles() {
+  return window['go']['app']['App']['SelectSprayImportFiles']();
 }
 
 export function SelectVPKFile() {
@@ -592,6 +648,10 @@ export function SetMCPSettings(arg1) {
 
 export function SetModRotation(arg1) {
   return window['go']['app']['App']['SetModRotation'](arg1);
+}
+
+export function SetModUpdateIgnored(arg1, arg2) {
+  return window['go']['app']['App']['SetModUpdateIgnored'](arg1, arg2);
 }
 
 export function SetRootDirectory(arg1) {
@@ -656,6 +716,10 @@ export function SetWorkshopTranslateProvider(arg1) {
 
 export function SetWorkshopUpdateCheckEnabled(arg1) {
   return window['go']['app']['App']['SetWorkshopUpdateCheckEnabled'](arg1);
+}
+
+export function ShutdownMCP(arg1) {
+  return window['go']['app']['App']['ShutdownMCP'](arg1);
 }
 
 export function StartDownloadTask(arg1, arg2) {

@@ -151,7 +151,7 @@ import {
   showExitSaveError,
 } from "./modals/exit.js";
 import { showInfoModal, closeInfoModal } from "./modals/info.js";
-import { closeModal, showFileDetail } from "./modals/detail.js";
+import { closeModal, setupDetailEditor, showFileDetail } from "./modals/detail.js";
 import {
   openLoadOrderEditor,
   setupLoadOrderEditor,
@@ -1041,6 +1041,7 @@ function setupBatchActionEvents() {
     });
 
   // 模态框关闭按钮
+  setupDetailEditor(refreshFilesKeepFilter);
   document
     .getElementById("close-modal-header-btn")
     ?.addEventListener("click", closeModal);
@@ -1124,7 +1125,7 @@ function setupBatchActionEvents() {
     .getElementById("file-detail-modal")
     ?.addEventListener("click", function (e) {
       if (e.target === this) {
-        closeModal();
+        closeModal(e);
       }
     });
 

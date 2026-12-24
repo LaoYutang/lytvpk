@@ -234,7 +234,8 @@ export function createModUpdates() {
     const targets = action === "all" ? view.available.filter(canEnqueue) :
       (action === "restore" ? view.ignored : view.available).filter((current) =>
         current.path === row.path && current.version === row.version &&
-        current.workshop_id === row.workshop_id && current.downloaded_at === row.downloaded_at && !current.busy);
+        current.workshop_id === row.workshop_id && current.downloaded_at === row.downloaded_at &&
+        (current.tracking_started_at || "") === (row.tracking_started_at || "") && !current.busy);
     if (!targets.length || !view.enabled) return;
     if (action === "pause" || action === "resume") {
       if (targets[0].task_id === row.task_id) await controlUpdateTransfer(row.task_id, action);

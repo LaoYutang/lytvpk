@@ -114,9 +114,11 @@ type WorkshopItemDetail struct {
 	RequiredItems []WorkshopPreviewItem `json:"required_items"`
 }
 
-// Steam's authorization metadata stays in the internal response.
+// Keep the original cover and Steam's authorization metadata out of the
+// browser model. A missing cover_url identifies legacy responses.
 type steamWorkshopDetail struct {
 	WorkshopItemDetail
+	CoverURL      json.RawMessage `json:"cover_url"`
 	Result        json.RawMessage `json:"result"`
 	ConsumerAppID json.RawMessage `json:"consumer_app_id"`
 	Visibility    json.RawMessage `json:"visibility"`
@@ -187,7 +189,9 @@ func setWorkshopCache(key string, data interface{}) {
 func (a *App) cacheWorkshopAPIResult(operation apiOperation, key string, data interface{}) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if a.workshopLineLocked() != operation.line || a.apiGeneration != operation.generation {
+	// A transport may still deliver a result after a query was superseded.
+	if (operation.ctx != nil && operation.ctx.Err() != nil) ||
+		a.workshopLineLocked() != operation.line || a.apiGeneration != operation.generation {
 		return
 	}
 	setWorkshopCache(key, data)

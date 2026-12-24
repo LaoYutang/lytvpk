@@ -184,7 +184,7 @@ window.switchPreview = function (url, element) {
   if (mainImg) {
     mainImg.src = url;
   }
-  document.querySelectorAll(".thumbnail-item").forEach((el) => {
+  document.querySelectorAll("#browser-detail-view .thumbnail-item").forEach((el) => {
     el.classList.toggle("active", el === element);
     el.setAttribute("aria-pressed", String(el === element));
   });

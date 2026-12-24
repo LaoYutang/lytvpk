@@ -294,11 +294,11 @@ export namespace app {
 	export class DownloadBatchFailure {
 	    id: string;
 	    error: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DownloadBatchFailure(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -312,11 +312,11 @@ export namespace app {
 	    confirmation: string;
 	    known: number;
 	    unknown: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DownloadBatchResult(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.applied = source["applied"];
@@ -326,7 +326,7 @@ export namespace app {
 	        this.known = source["known"];
 	        this.unknown = source["unknown"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -361,7 +361,35 @@ export namespace app {
 	        this.downloadIdentityUnknown = source["downloadIdentityUnknown"];
 	    }
 	}
+	export class ModUpdateTarget {
+	    path: string;
+	    workshop_id: string;
+	    version: string;
+	    downloaded_at: string;
+	    tracking_started_at?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ModUpdateTarget(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.workshop_id = source["workshop_id"];
+	        this.version = source["version"];
+	        this.downloaded_at = source["downloaded_at"];
+	        this.tracking_started_at = source["tracking_started_at"];
+	    }
+	}
 	export class DownloadTask {
+	    cover_status: string;
+	    cover_downloaded_size: number;
+	    cover_total_size: number;
+	    cover_error: string;
+	    cover_has_previous: boolean;
+	    cover_available: boolean;
+	    cover_revision: number;
+	    cover_sequence: number;
 	    id: string;
 	    workshop_id: string;
 	    title: string;
@@ -379,6 +407,9 @@ export namespace app {
 	    notice?: string;
 	    description: string;
 	    created_at: string;
+	    update_target?: ModUpdateTarget;
+	    update_attempt?: number;
+	    finished_at?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new DownloadTask(source);
@@ -386,6 +417,14 @@ export namespace app {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cover_status = source["cover_status"];
+	        this.cover_downloaded_size = source["cover_downloaded_size"];
+	        this.cover_total_size = source["cover_total_size"];
+	        this.cover_error = source["cover_error"];
+	        this.cover_has_previous = source["cover_has_previous"];
+	        this.cover_available = source["cover_available"];
+	        this.cover_revision = source["cover_revision"];
+	        this.cover_sequence = source["cover_sequence"];
 	        this.id = source["id"];
 	        this.workshop_id = source["workshop_id"];
 	        this.title = source["title"];
@@ -403,7 +442,28 @@ export namespace app {
 	        this.notice = source["notice"];
 	        this.description = source["description"];
 	        this.created_at = source["created_at"];
+	        this.update_target = this.convertValues(source["update_target"], ModUpdateTarget);
+	        this.update_attempt = source["update_attempt"];
+	        this.finished_at = source["finished_at"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class DroppedFolderInfo {
 	    path: string;
@@ -540,11 +600,11 @@ export namespace app {
 	    name: string;
 	    address: string;
 	    lastConnectedAt: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new RecentServer(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -562,11 +622,11 @@ export namespace app {
 	    panelPasswordEncrypted?: string;
 	    panelPasswordSet?: boolean;
 	    clearPanelPassword?: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SavedServer(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -583,17 +643,17 @@ export namespace app {
 	export class ServerStorage {
 	    servers: SavedServer[];
 	    recentServers: RecentServer[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ServerStorage(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.servers = this.convertValues(source["servers"], SavedServer);
 	        this.recentServers = this.convertValues(source["recentServers"], RecentServer);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -615,17 +675,17 @@ export namespace app {
 	export class FavoriteServerBatchResult {
 	    added: number;
 	    storage: ServerStorage;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new FavoriteServerBatchResult(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.added = source["added"];
 	        this.storage = this.convertValues(source["storage"], ServerStorage);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -648,11 +708,11 @@ export namespace app {
 	    line: number;
 	    name: string;
 	    address: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new FavoriteServerInput(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.line = source["line"];
@@ -735,6 +795,125 @@ export namespace app {
 	        this.latency = source["latency"];
 	    }
 	}
+	export class ModUpdateItem {
+	    path: string;
+	    workshop_id: string;
+	    version: string;
+	    downloaded_at: string;
+	    tracking_started_at?: string;
+	    title: string;
+	    filename: string;
+	    location: string;
+	    ignored: boolean;
+	    blocked_reason?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ModUpdateItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.workshop_id = source["workshop_id"];
+	        this.version = source["version"];
+	        this.downloaded_at = source["downloaded_at"];
+	        this.tracking_started_at = source["tracking_started_at"];
+	        this.title = source["title"];
+	        this.filename = source["filename"];
+	        this.location = source["location"];
+	        this.ignored = source["ignored"];
+	        this.blocked_reason = source["blocked_reason"];
+	    }
+	}
+	export class ModUpdateRecord {
+	    path: string;
+	    workshop_id: string;
+	    version: string;
+	    downloaded_at: string;
+	    tracking_started_at?: string;
+	    root: string;
+	    title: string;
+	    filename: string;
+	    location: string;
+	    task_id: string;
+	    attempt: number;
+	    status: string;
+	    error: string;
+	    finished_at: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ModUpdateRecord(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.workshop_id = source["workshop_id"];
+	        this.version = source["version"];
+	        this.downloaded_at = source["downloaded_at"];
+	        this.tracking_started_at = source["tracking_started_at"];
+	        this.root = source["root"];
+	        this.title = source["title"];
+	        this.filename = source["filename"];
+	        this.location = source["location"];
+	        this.task_id = source["task_id"];
+	        this.attempt = source["attempt"];
+	        this.status = source["status"];
+	        this.error = source["error"];
+	        this.finished_at = source["finished_at"];
+	    }
+	}
+	export class ModUpdateSnapshot {
+	    root: string;
+	    items: ModUpdateItem[];
+	    history: ModUpdateRecord[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ModUpdateSnapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.root = source["root"];
+	        this.items = this.convertValues(source["items"], ModUpdateItem);
+	        this.history = this.convertValues(source["history"], ModUpdateRecord);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ModUpdateSubmission {
+	    path: string;
+	    task_id: string;
+	    error: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ModUpdateSubmission(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.task_id = source["task_id"];
+	        this.error = source["error"];
+	    }
+	}
+	
 	export class ProgressInfo {
 	    current: number;
 	    total: number;
@@ -1706,6 +1885,8 @@ export namespace app {
 	
 	
 	export class UpdateCheckResult {
+	    root: string;
+	    eligible_count: number;
 	    total_updates: number;
 	    new_detected: number;
 	    unavailable_count: number;
@@ -1719,6 +1900,8 @@ export namespace app {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.root = source["root"];
+	        this.eligible_count = source["eligible_count"];
 	        this.total_updates = source["total_updates"];
 	        this.new_detected = source["new_detected"];
 	        this.unavailable_count = source["unavailable_count"];
@@ -1748,6 +1931,106 @@ export namespace app {
 	        this.download_url = source["download_url"];
 	        this.error = source["error"];
 	    }
+	}
+	export class VPKEditCandidate {
+	    id: string;
+	    role: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VPKEditCandidate(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.role = source["role"];
+	    }
+	}
+	export class VPKEditDraft {
+	    sessionId: string;
+	    hasMeta: boolean;
+	    workshopId: string;
+	    idSource: string;
+	    title: string;
+	    description: string;
+	    imageName: string;
+	    trackingStartedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VPKEditDraft(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sessionId = source["sessionId"];
+	        this.hasMeta = source["hasMeta"];
+	        this.workshopId = source["workshopId"];
+	        this.idSource = source["idSource"];
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.imageName = source["imageName"];
+	        this.trackingStartedAt = source["trackingStartedAt"];
+	    }
+	}
+	export class VPKEditImage {
+	    id: string;
+	    preview: string;
+	    width: number;
+	    height: number;
+	    name: string;
+	    staticGIF: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new VPKEditImage(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.preview = source["preview"];
+	        this.width = source["width"];
+	        this.height = source["height"];
+	        this.name = source["name"];
+	        this.staticGIF = source["staticGIF"];
+	    }
+	}
+	export class VPKEditWorkshop {
+	    workshopId: string;
+	    title: string;
+	    description: string;
+	    images: VPKEditCandidate[];
+	    warning: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VPKEditWorkshop(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.workshopId = source["workshopId"];
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.images = this.convertValues(source["images"], VPKEditCandidate);
+	        this.warning = source["warning"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class VPKPackResult {
 	    sourceDir: string;
@@ -3161,11 +3444,11 @@ export namespace network {
 	    type: string;
 	    host: string;
 	    port: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new WorkshopProxyConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.enabled = source["enabled"];

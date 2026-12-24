@@ -12,10 +12,11 @@ import (
 
 // An update refers to a specific installation, not all copies of a Steam ID.
 type ModUpdateTarget struct {
-	Path         string `json:"path"`
-	WorkshopID   string `json:"workshop_id"`
-	Version      string `json:"version"`
-	DownloadedAt string `json:"downloaded_at"`
+	Path              string `json:"path"`
+	WorkshopID        string `json:"workshop_id"`
+	Version           string `json:"version"`
+	DownloadedAt      string `json:"downloaded_at"`
+	TrackingStartedAt string `json:"tracking_started_at,omitempty"`
 }
 
 type ModUpdateItem struct {
@@ -43,12 +44,16 @@ func normalizeModUpdateID(id string) string {
 
 func sameModUpdateTarget(a, b ModUpdateTarget) bool {
 	return sameDownloadTaskPath(a.Path, b.Path) && a.WorkshopID == b.WorkshopID &&
-		a.Version == b.Version && a.DownloadedAt == b.DownloadedAt
+		a.Version == b.Version && a.DownloadedAt == b.DownloadedAt && a.TrackingStartedAt == b.TrackingStartedAt
 }
 
 // Legacy downloads only recorded the local completion date. Once the exact
 // installed Steam revision is known, it takes precedence over the local clock.
 func modUpdateBaseline(meta *WorkshopMeta) (time.Time, bool) {
+	if meta.DownloadedAt == "" && meta.InstalledTimeUpdated == "" && meta.WorkshopID != "" && meta.TrackingStartedAt != "" {
+		start, err := time.Parse(time.RFC3339, meta.TrackingStartedAt)
+		return start, err == nil && start.Unix() > 0
+	}
 	installed, err := time.Parse(time.RFC3339, meta.DownloadedAt)
 	if err != nil {
 		return time.Time{}, false
@@ -71,6 +76,7 @@ func pendingModUpdate(path string, meta *WorkshopMeta) ModUpdateTarget {
 	}
 	return ModUpdateTarget{
 		Path: path, WorkshopID: id, Version: remote.UTC().Format(time.RFC3339), DownloadedAt: meta.DownloadedAt,
+		TrackingStartedAt: meta.TrackingStartedAt,
 	}
 }
 

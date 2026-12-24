@@ -4,12 +4,17 @@ import {app} from '../models';
 import {network} from '../models';
 import {parser} from '../models';
 import {minidump} from '../models';
+import {context} from '../models';
 
 export function AddFavoriteServers(arg1:Array<app.FavoriteServerInput>):Promise<app.FavoriteServerBatchResult>;
 
 export function AddWorkshopHistoryEntries(arg1:Array<app.WorkshopHistoryItem>):Promise<app.WorkshopHistoryStorage>;
 
 export function AutoDiscoverAddons():Promise<string>;
+
+export function BeginVPKEdit(arg1:string):Promise<app.VPKEditDraft>;
+
+export function CancelDownloadCover(arg1:string):Promise<void>;
 
 export function CancelDownloadTask(arg1:string):Promise<void>;
 
@@ -23,15 +28,23 @@ export function CheckConflicts():Promise<app.ConflictResult>;
 
 export function CheckModUpdates():Promise<app.UpdateCheckResult>;
 
+export function CheckModUpdatesNow():Promise<app.UpdateCheckResult>;
+
 export function CheckUpdate():Promise<app.UpdateInfo>;
+
+export function ChooseVPKEditImage(arg1:string):Promise<app.VPKEditImage>;
 
 export function ClearCompletedPanelMapUploads():Promise<void>;
 
 export function ClearCompletedTasks():Promise<void>;
 
+export function ClearModUpdateHistory(arg1:string):Promise<void>;
+
 export function ClearPanelMaps(arg1:string):Promise<string>;
 
 export function ClearWorkshopHistory():Promise<void>;
+
+export function CloseVPKEdit(arg1:string):Promise<void>;
 
 export function ConfirmPauseDownloadTask(arg1:string):Promise<void>;
 
@@ -48,6 +61,8 @@ export function DeleteVPKFile(arg1:string):Promise<void>;
 export function DeleteVPKFiles(arg1:Array<string>):Promise<void>;
 
 export function DoUpdate(arg1:string):Promise<string>;
+
+export function EnqueueModUpdates(arg1:Array<app.ModUpdateTarget>):Promise<Array<app.ModUpdateSubmission>>;
 
 export function ExecuteSnapshotRestore(arg1:string):Promise<app.SnapshotRestoreResult>;
 
@@ -105,6 +120,8 @@ export function GetCurrentBestIP():Promise<string>;
 
 export function GetCurrentBestIPOption():Promise<network.IPOption>;
 
+export function GetDownloadCover(arg1:string):Promise<string>;
+
 export function GetDownloadExitRisk():Promise<app.DownloadExitRisk>;
 
 export function GetDownloadTasks():Promise<Array<app.DownloadTask>>;
@@ -120,6 +137,8 @@ export function GetMirrorsInitial():Promise<Array<app.MirrorWithLatency>>;
 export function GetMirrorsWithLatency():Promise<Array<app.MirrorWithLatency>>;
 
 export function GetModRotation():Promise<app.RotationConfig>;
+
+export function GetModUpdateSnapshot():Promise<app.ModUpdateSnapshot>;
 
 export function GetModelStatsScanState():Promise<app.ModelStatsScanState>;
 
@@ -205,6 +224,8 @@ export function ListSnapshots():Promise<Array<app.SnapshotSummary>>;
 
 export function LoadSprayImportFiles(arg1:Array<string>):Promise<Array<app.SprayImportFilePayload>>;
 
+export function LoadVPKEditImage(arg1:string,arg2:string,arg3:boolean):Promise<app.VPKEditImage>;
+
 export function LogError(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function LookupSteamPlayer(arg1:string):Promise<app.SteamPlayerLookupResult>;
@@ -235,6 +256,8 @@ export function PauseDownloadTasks(arg1:Array<string>,arg2:string):Promise<app.D
 
 export function PreviewSnapshotRestore(arg1:string):Promise<app.SnapshotRestorePlan>;
 
+export function QueryVPKEditWorkshop(arg1:string,arg2:string):Promise<app.VPKEditWorkshop>;
+
 export function RenameSnapshot(arg1:string,arg2:string):Promise<void>;
 
 export function RenameVPKFile(arg1:string,arg2:string):Promise<string>;
@@ -250,6 +273,8 @@ export function RestoreProblemModScan():Promise<app.ProblemModScanSession>;
 export function ResumeDownloadTask(arg1:string):Promise<void>;
 
 export function ResumeDownloadTasks(arg1:Array<string>):Promise<app.DownloadBatchResult>;
+
+export function RetryDownloadCover(arg1:string):Promise<void>;
 
 export function RetryDownloadTask(arg1:string):Promise<void>;
 
@@ -271,6 +296,8 @@ export function SaveSprayVMT(arg1:app.SpraySaveVMTRequest):Promise<string>;
 
 export function SaveSprayVTF(arg1:app.SpraySaveVTFRequest):Promise<string>;
 
+export function SaveVPKEdit(arg1:string,arg2:Record<string, string>,arg3:string):Promise<void>;
+
 export function SaveWorkshopWatchLaterStorage(arg1:app.WorkshopWatchLaterStorage):Promise<void>;
 
 export function ScanVPKFiles():Promise<void>;
@@ -284,6 +311,8 @@ export function SelectFiles():Promise<Array<string>>;
 export function SelectMDMPFile():Promise<string>;
 
 export function SelectPanelMapUploadFiles():Promise<Array<string>>;
+
+export function SelectSprayImportFiles():Promise<Array<app.SprayImportFilePayload>>;
 
 export function SelectVPKFile():Promise<string>;
 
@@ -300,6 +329,8 @@ export function SetAddonListOrder(arg1:Array<string>):Promise<void>;
 export function SetMCPSettings(arg1:app.MCPSettings):Promise<app.MCPStatus>;
 
 export function SetModRotation(arg1:app.RotationConfig):Promise<void>;
+
+export function SetModUpdateIgnored(arg1:app.ModUpdateTarget,arg2:boolean):Promise<void>;
 
 export function SetRootDirectory(arg1:string):Promise<void>;
 
@@ -332,6 +363,8 @@ export function SetWorkshopTranslateCustomModelId(arg1:string):Promise<void>;
 export function SetWorkshopTranslateProvider(arg1:string):Promise<void>;
 
 export function SetWorkshopUpdateCheckEnabled(arg1:boolean):Promise<void>;
+
+export function ShutdownMCP(arg1:context.Context):Promise<void>;
 
 export function StartDownloadTask(arg1:app.WorkshopFileDetails,arg2:boolean):Promise<string>;
 

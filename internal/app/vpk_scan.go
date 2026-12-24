@@ -68,7 +68,8 @@ func (a *App) ScanVPKFiles() error {
 	vpkPaths := make([]string, 0)
 
 	// 扫描根目录（仅扫描根目录本身的VPK文件，不包含子目录）
-	err := a.scanRootDirectory(options.rootDir, &vpkPaths)
+	pending := make(map[string]bool)
+	err := scanRootEntries(options.rootDir, &vpkPaths, pending)
 	if err != nil {
 		return err
 	}
@@ -76,7 +77,7 @@ func (a *App) ScanVPKFiles() error {
 	// 扫描workshop目录
 	workshopDir := filepath.Join(options.rootDir, "workshop")
 	if _, err := os.Stat(workshopDir); err == nil {
-		err = a.scanDirectory(workshopDir, &vpkPaths)
+		err = scanDirectory(workshopDir, &vpkPaths, pending)
 		if err != nil {
 			return err
 		}
@@ -87,12 +88,18 @@ func (a *App) ScanVPKFiles() error {
 	// 扫描disabled目录
 	disabledDir := filepath.Join(options.rootDir, "disabled")
 	if _, err := os.Stat(disabledDir); err == nil {
-		err = a.scanDirectory(disabledDir, &vpkPaths)
+		err = scanDirectory(disabledDir, &vpkPaths, pending)
 		if err != nil {
 			return err
 		}
 	} else if !os.IsNotExist(err) {
 		return err
+	}
+
+	if len(pending) > 0 {
+		if err := a.recoverPendingEdits(pending); err != nil {
+			return err
+		}
 	}
 
 	// 创建当前文件路径集合，用于清理不存在的缓存
@@ -179,12 +186,19 @@ func (a *App) logVPKScanError(path string, err error) {
 
 // scanRootDirectory 扫描根目录中的VPK文件（不包含子目录）
 func (a *App) scanRootDirectory(dir string, vpkPaths *[]string) error {
+	return scanRootEntries(dir, vpkPaths, nil)
+}
+
+func scanRootEntries(dir string, vpkPaths *[]string, pending map[string]bool) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 
 	for _, entry := range entries {
+		if pending != nil && entry.IsDir() && isEditTransactionDir(entry.Name()) {
+			pending[dir] = true
+		}
 		if !entry.IsDir() && strings.HasSuffix(strings.ToLower(entry.Name()), ".vpk") {
 			fullPath := filepath.Join(dir, entry.Name())
 			*vpkPaths = append(*vpkPaths, fullPath)
@@ -194,12 +208,16 @@ func (a *App) scanRootDirectory(dir string, vpkPaths *[]string) error {
 }
 
 // scanDirectory 扫描指定目录中的VPK文件（递归扫描所有子目录）
-func (a *App) scanDirectory(dir string, vpkPaths *[]string) error {
+func scanDirectory(dir string, vpkPaths *[]string, pending map[string]bool) error {
 	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 
+		if d.IsDir() && isEditTransactionDir(d.Name()) {
+			pending[filepath.Dir(path)] = true
+			return filepath.SkipDir
+		}
 		if !d.IsDir() && strings.HasSuffix(strings.ToLower(path), ".vpk") {
 			*vpkPaths = append(*vpkPaths, path)
 		}
@@ -269,7 +287,7 @@ func scanVPKFile(filePath string, options vpkScanOptions, cached *VPKFileCache) 
 			cache.File.Enabled = location != "disabled"
 			cache.File.Path = filePath // 更新路径（处理移动情况）
 
-			cache.File.WorkshopID = resolveLocalWorkshopID(options.rootDir, filePath, cache.MetaWorkshopID, cache.File.AddonURL0)
+			cache.resolveWorkshopID(options.rootDir, filePath)
 			cache.File.HasUpdate = options.metaEnabled && options.updateCheckEnabled && cache.updateTarget.Version != ""
 			return cache, nil
 		}
@@ -293,42 +311,54 @@ func scanVPKFile(filePath string, options vpkScanOptions, cached *VPKFileCache) 
 
 	// Read identity even when title/author overrides and meta writes are disabled.
 	var metaWorkshopID string
+	var unbound bool
 	var updateTarget ModUpdateTarget
 	if meta, err := LoadWorkshopMeta(filePath); meta != nil && err == nil {
 		metaWorkshopID = meta.WorkshopID
+		unbound = meta.WorkshopID == "" && meta.Manual != nil && meta.Manual.Unbound
+		if meta.Title != "" && (options.metaEnabled || meta.Manual != nil && meta.Manual.Title) {
+			vpkFile.Title = meta.Title
+		}
+		if meta.Author != "" && (options.metaEnabled || meta.Manual != nil && meta.Manual.Author) {
+			vpkFile.Author = meta.Author
+		}
+		if meta.Description != "" && (options.metaEnabled || meta.Manual != nil && meta.Manual.Description) {
+			vpkFile.Desc = meta.Description
+		}
 		if options.metaEnabled {
-			if meta.Title != "" {
-				vpkFile.Title = meta.Title
-			}
-			if meta.Author != "" {
-				vpkFile.Author = meta.Author
-			}
-			if meta.Description != "" {
-				vpkFile.Desc = meta.Description
-			}
 			if protocol.IsValidWorkshopID(meta.WorkshopID) {
 				updateTarget = pendingModUpdate(filePath, meta)
 				vpkFile.HasUpdate = options.updateCheckEnabled && updateTarget.Version != ""
 			}
 		}
 	}
-	vpkFile.WorkshopID = resolveLocalWorkshopID(options.rootDir, filePath, metaWorkshopID, vpkFile.AddonURL0)
 
 	// 存入缓存
 	cache := &VPKFileCache{
-		File:           *vpkFile,
-		ModTime:        modTime,
-		Size:           size,
-		ImageModTime:   imgModTime,
-		MetaModTime:    metaModTime,
-		MetaSize:       metaSize,
-		MetaWorkshopID: metaWorkshopID,
-		updateTarget:   updateTarget,
-		CachedAt:       time.Now(),
-		mcpIdentity:    rand.Text(),
+		File:            *vpkFile,
+		ModTime:         modTime,
+		Size:            size,
+		ImageModTime:    imgModTime,
+		MetaModTime:     metaModTime,
+		MetaSize:        metaSize,
+		MetaWorkshopID:  metaWorkshopID,
+		workshopUnbound: unbound,
+		updateTarget:    updateTarget,
+		CachedAt:        time.Now(),
+		mcpIdentity:     rand.Text(),
 	}
+	cache.resolveWorkshopID(options.rootDir, filePath)
 	log.Printf("已解析并缓存: %s", filepath.Base(filePath))
 	return cache, nil
+}
+
+func (cache *VPKFileCache) resolveWorkshopID(rootDir, filePath string) {
+	if cache.workshopUnbound {
+		cache.File.WorkshopID = ""
+		cache.File.AddonURL0 = ""
+		return
+	}
+	cache.File.WorkshopID = resolveLocalWorkshopID(rootDir, filePath, cache.MetaWorkshopID, cache.File.AddonURL0)
 }
 
 func resolveLocalWorkshopID(rootDir, filePath, metaID, addonURL string) string {
