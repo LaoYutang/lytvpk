@@ -5,16 +5,18 @@ import browser from "./steam_workshop_worker.js";
 
 const env = { STEAM_API_KEY: "fixture-key" };
 const json = (value) => Response.json(value);
+const emptyCache = { match: async () => undefined, put: async () => {} };
 
-function fixtureRuntime(t, upstream, cache = { match: async () => undefined, put: async () => {} }, legacyCache = cache) {
+function fixtureRuntime(t, upstream, cache = emptyCache, { list = cache, detail = cache } = {}) {
   const log = t.mock.method(console, "log", () => {});
   const warn = t.mock.method(console, "warn", () => {});
   const previousCaches = globalThis.caches;
   globalThis.caches = {
-    default: legacyCache,
+    default: cache,
     async open(name) {
+      if (name === "workshop-detail-cover-v1") return detail;
       assert.equal(name, "workshop-list-sorting-v2");
-      return cache;
+      return list;
     },
   };
   t.after(() => {
@@ -274,10 +276,12 @@ test("browser mixed lists use the 50-result limit with both sources and either f
 
 test("browser mixed lists retain the existing ID filtering and deduplication", async (t) => {
   const runtime = fixtureRuntime(t, (url) => json(listData(url.searchParams.get("filetype") === "0"
-    ? [{ publishedfileid: "1" }, {}, { publishedfileid: "2" }]
+    ? [{ publishedfileid: "1", preview_url: "cover.jpg" }, {}, { publishedfileid: "2" }]
     : [{ publishedfileid: 1 }, { publishedfileid: "3" }, { publishedfileid: "2" }])));
   const response = await browser.fetch(new Request("https://worker.invalid/list?page=1"), env, runtime.ctx);
-  assert.deepEqual((await response.json()).response.publishedfiledetails.map((item) => item.publishedfileid), ["1", "3", "2"]);
+  const items = (await response.json()).response.publishedfiledetails;
+  assert.deepEqual(items.map((item) => item.publishedfileid), ["1", "3", "2"]);
+  assert.deepEqual(items[0], { publishedfileid: "1", preview_url: "cover.jpg" });
   await runtime.flush();
 });
 
@@ -295,12 +299,12 @@ test("new sorting ignores legacy list caches without deleting them and preserves
     response: json(listData([{ publishedfileid: "legacy-relevance" }])),
   }]]);
   const entries = new Map();
-  const runtime = fixtureRuntime(t, (url) => {
-    upstreamCalls++;
-    assert.equal(url.searchParams.get("numperpage"), "50");
-    const start = (Number(url.searchParams.get("page")) - 1) * 50 + 1;
-    return json(listData(listItems(50, start), 200));
-  }, {
+  const legacyCache = {
+    async match(request) { return legacyEntries.get(request.url)?.response.clone(); },
+    async put() { assert.fail("list requests must not write the legacy cache"); },
+    async delete() { assert.fail("sorting changes must not purge existing caches"); },
+  };
+  const listCache = {
     async match(request) {
       const entry = entries.get(request.url);
       return entry && entry.expires > now ? entry.response.clone() : undefined;
@@ -310,11 +314,13 @@ test("new sorting ignores legacy list caches without deleting them and preserves
       entries.set(request.url, { response: response.clone(), expires: now + 3600 });
     },
     async delete() { assert.fail("sorting changes must not purge existing caches"); },
-  }, {
-    async match(request) { return legacyEntries.get(request.url)?.response.clone(); },
-    async put() { assert.fail("list requests must not write the legacy cache"); },
-    async delete() { assert.fail("sorting changes must not purge existing caches"); },
-  });
+  };
+  const runtime = fixtureRuntime(t, (url) => {
+    upstreamCalls++;
+    assert.equal(url.searchParams.get("numperpage"), "50");
+    const start = (Number(url.searchParams.get("page")) - 1) * 50 + 1;
+    return json(listData(listItems(50, start), 200));
+  }, legacyCache, { list: listCache });
   const getItems = async (url) => {
     const response = await browser.fetch(new Request(url), env, runtime.ctx);
     assert.equal(response.status, 200);
@@ -337,21 +343,92 @@ test("new sorting ignores legacy list caches without deleting them and preserves
   assert.equal(upstreamCalls, 5);
 });
 
-test("detail requests retain the default cache namespace", async (t) => {
-  const detailURL = "https://worker.invalid/detail?id=100&with_previews=1";
-  const cached = { publishedfileid: "100", title: "Cached detail" };
-  const runtime = fixtureRuntime(t, () => assert.fail("cached details must not call Steam"), {
-    async match() { assert.fail("detail requests must not read the list cache"); },
-    async put() { assert.fail("detail requests must not write the list cache"); },
-  }, {
+test("detail caches keep both modes separate and ignore old responses with overwritten previews", async (t) => {
+  const light = "https://worker.invalid/detail?id=100";
+  const full = light + "&with_previews=1";
+  const cover = "https://images.invalid/cover.jpg";
+  const first = "https://images.invalid/first.jpg";
+  const row = { publishedfileid: "100", result: 1, file_type: 0 };
+  const legacyCache = {
     async match(request) {
-      assert.equal(request.url, detailURL);
-      return json(cached);
+      const preview_url = request.url === full ? first : cover;
+      const item = { ...row, preview_url, previews: [{ preview_url, preview_type: 0 }] };
+      return json({ response: { result: 1, resultcount: 1, publishedfiledetails: [item] } });
     },
-    async put() { assert.fail("cache hit must not write again"); },
+    async put() { assert.fail("must not overwrite legacy entries"); },
+    async delete() { assert.fail("must not purge legacy entries"); },
+  };
+  const entries = new Map();
+  const runtime = fixtureRuntime(t, url => url.pathname.includes("/GetDetails/")
+    ? json(listData([{ previews: [{ url: first }] }]))
+    : json(listData([{ ...row, preview_url: cover }])), legacyCache, {
+    detail: {
+      async match(request) { return entries.get(request.url)?.clone(); },
+      async put(request, response) { entries.set(request.url, response); },
+    },
   });
-  assert.deepEqual(await (await browser.fetch(new Request(detailURL), env, runtime.ctx)).json(), cached);
-  await runtime.flush();
+  for (const url of [full, light, full, light]) {
+    const response = await browser.fetch(new Request(url), env, runtime.ctx);
+    const [item] = (await response.json()).response.publishedfiledetails;
+    assert.equal(item.cover_url, cover);
+    assert.equal(item.preview_url, url === full ? first : cover);
+    assert.equal(response.headers.get("Cache-Control"), "public, max-age=3600, s-maxage=3600");
+    await runtime.flush();
+  }
+  assert.deepEqual([...entries.keys()], [full, light]);
+  assert.deepEqual(runtime.summaries.map(s => [s.cache, s.steam_keyed, s.steam_unkeyed]), [
+    ["miss", 1, 1], ["miss", 0, 1], ["hit", 0, 0], ["hit", 0, 0],
+  ]);
+});
+
+test("detail preserves the original cover and every legacy field without extra Steam calls", async (t) => {
+  const cover = "https://images.invalid/cover.jpg?size=640&sig=a%2Bb";
+  const first = "https://images.invalid/first.jpg";
+  const video = "https://videos.invalid/clip";
+  const image = preview_url => ({ preview_url, preview_type: 0 });
+  const fallback = { preview_url: cover, previews: [image(cover)] };
+  const gallery = { preview_url: first, previews: [image(first)] };
+  for (const { name, base, extras, expected, expectedCover, query = "&with_previews=1", key = true } of [
+    { name: "plain", base: { preview_url: cover }, query: "", expected: fallback, expectedCover: cover },
+    { name: "same image", base: { preview_url: cover }, extras: [{ url: cover }], expected: fallback, expectedCover: cover },
+    { name: "different images", base: { preview_url: cover }, extras: [{ url: first }], expected: gallery, expectedCover: cover },
+    { name: "empty gallery", base: { preview_url: cover }, extras: [], expected: fallback, expectedCover: cover },
+    { name: "no key", base: { preview_url: cover }, key: false, expected: fallback, expectedCover: cover },
+    { name: "plain without cover", base: {}, query: "", expected: {}, expectedCover: "" },
+    { name: "no cover or gallery", base: {}, extras: [], expected: {}, expectedCover: "" },
+    { name: "missing cover", base: {}, extras: [{ url: first }], expected: gallery, expectedCover: "" },
+    { name: "empty cover", base: { preview_url: "" }, extras: [{ url: first }], expected: gallery, expectedCover: "" },
+    { name: "blank cover", base: { preview_url: " \ufeff" }, extras: [{ url: first }], expected: gallery, expectedCover: "" },
+    { name: "non-string cover", base: { preview_url: 42 }, extras: [{ url: first }], expected: gallery, expectedCover: "" },
+    { name: "null cover", base: { preview_url: null }, extras: [], expected: { preview_url: null }, expectedCover: "" },
+    {
+      name: "video without URL", base: { preview_url: cover }, extras: [{ youtubevideoid: "clip", preview_type: 1 }],
+      expected: fallback, expectedCover: cover,
+    },
+    {
+      name: "video first", base: { preview_url: cover }, query: "&with_previews=TRUE",
+      extras: [{ url: "" }, { url: video, preview_type: "1" }, { preview_url: first }],
+      expected: { preview_url: video, previews: [{ preview_url: video, preview_type: 1 }, image(first)] },
+      expectedCover: cover,
+    },
+  ]) {
+    await t.test(name, async (t) => {
+      const row = { publishedfileid: "100", result: 1, file_type: 0, title: "Fixture", time_updated: "123" };
+      const runtime = fixtureRuntime(t, url => url.pathname.includes("/GetDetails/")
+        ? json(listData([{ preview_url: "ignored", previews: extras }]))
+        : json(listData([{ ...row, ...base }])));
+      const request = new Request("https://worker.invalid/detail?id=100" + query);
+      const response = await browser.fetch(request, key ? env : {}, runtime.ctx);
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      const [item] = body.response.publishedfiledetails;
+      assert.equal(item.cover_url, expectedCover);
+      delete item.cover_url;
+      assert.deepEqual(body, { response: { result: 1, resultcount: 1, publishedfiledetails: [{ ...row, ...expected }] } });
+      await runtime.flush();
+      assertSummary(runtime.summaries[0], { steam_keyed: Number(Boolean(query) && key), steam_unkeyed: 1 });
+    });
+  }
 });
 
 test("parser rejects missing configuration without calling Steam", async (t) => {
@@ -373,7 +450,7 @@ test("parser distinguishes collections from downloadable mods with dependencies"
         return json({ response: { publishedfiledetails: [{
           result: "1", publishedfileid: 100, file_type: collection ? 2 : 0,
           filename: collection ? "cover.jpg" : "mod.vpk", file_size: 42,
-          file_url: "https://cdn.invalid/mod.vpk", children: [{ publishedfileid: 200, sortorder: "1" }],
+          file_url: "https://cdn.invalid/mod.vpk", preview_url: "cover.jpg", children: [{ publishedfileid: 200, sortorder: "1" }],
         }] } });
       });
       const response = await parser.fetch(parserRequest(["100"]), env, runtime.ctx);
@@ -382,6 +459,8 @@ test("parser distinguishes collections from downloadable mods with dependencies"
       assert.equal(item.result, collection ? 0 : 1);
       assert.equal(item.publishedfileid, "100");
       assert.equal(item.file_size, "42");
+      assert.equal(item.preview_url, "cover.jpg");
+      assert.equal(Object.hasOwn(item, "cover_url"), false);
       assert.deepEqual(item.children, [{ publishedfileid: "200", sortorder: 1, file_type: 0 }]);
       await runtime.flush();
     });
@@ -440,6 +519,8 @@ test("browser uses official collection and dependency endpoints and preserves ch
       const item = (await response.json()).response.publishedfiledetails[0];
       assert.deepEqual(item[collection ? "child_items" : "required_items"].map((child) => child.publishedfileid), ["201", "200"]);
       assert.equal(item[collection ? "required_items" : "child_items"], undefined);
+      assert.equal(item.cover_url, "https://images.invalid/main.jpg");
+      assert.ok(item[collection ? "child_items" : "required_items"].every(child => !Object.hasOwn(child, "cover_url")));
       assert.equal(item.preview_url, "https://images.invalid/full.jpg");
       assert.equal(paths.includes("/ISteamRemoteStorage/GetCollectionDetails/v1/"), collection);
       await runtime.flush();
@@ -556,7 +637,7 @@ test("legacy detail clients still receive the Steam result 9 envelope", async (t
   });
   const r = await browser.fetch(new Request("https://worker.invalid/detail?id=767890855"), {}, runtime.ctx);
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { response: { result: 1, resultcount: 1, publishedfiledetails: [row] } });
+  assert.deepEqual(await r.json(), { response: { result: 1, resultcount: 1, publishedfiledetails: [{ ...row, cover_url: "" }] } });
   assert.deepEqual(calls, ["GetPublishedFileDetails", "GetCollectionDetails"]);
   await runtime.flush();
 });
@@ -662,7 +743,9 @@ test("a throttled keyed preview keeps the basic detail and reports both Steam st
     : json(listData([{ publishedfileid: "123", file_type: 0, preview_url: "fixture-cover" }])));
   const response = await browser.fetch(new Request("https://worker.invalid/detail?id=123&with_previews=1"), env, runtime.ctx);
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).response.publishedfiledetails[0].previews[0].preview_url, "fixture-cover");
+  const [item] = (await response.json()).response.publishedfiledetails;
+  assert.equal(item.cover_url, "fixture-cover");
+  assert.equal(item.previews[0].preview_url, "fixture-cover");
   await runtime.flush();
   assert.equal(runtime.summaries.length, 1);
   assertSummary(runtime.summaries[0], { steam_keyed: 1, steam_unkeyed: 1, http_status: 200,

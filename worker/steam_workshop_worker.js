@@ -273,11 +273,13 @@ export default {
     }
 
     // 0. 检查缓存 (CF Cache)
-    // 独立命名空间隔离旧列表排序缓存，不删除旧缓存或改变详情缓存。
+    // 旧版扩展详情的 preview_url 可能已被附图覆盖，无法从缓存还原封面。
+    // 列表和详情各用独立命名空间，旧条目自然过期。
     summary.cache = "error"; // open 或 match 抛错时保留原有异常传播。
-    const cache = path === "/list"
-      ? await caches.open("workshop-list-sorting-v2")
-      : caches.default;
+    let cache;
+    if (path === "/list") cache = await caches.open("workshop-list-sorting-v2");
+    else if (path === "/detail") cache = await caches.open("workshop-detail-cover-v1");
+    else cache = caches.default;
     const cachedResponse = await cache.match(request);
     summary.cache = cachedResponse ? "hit" : "miss";
     if (cachedResponse) {
@@ -738,6 +740,10 @@ async function handleDetail(url, env, headers, fetchSteam) {
         }
       );
     }
+
+    // 在合并图集前保留 GetPublishedFileDetails 的原封面，缺失时不拿附图补位。
+    const cover = resultOld.preview_url;
+    resultOld.cover_url = typeof cover === "string" && cover.trim() ? cover : "";
 
     // 合并逻辑: 将官方接口返回的多图列表作为 previews 字段
     if (previews && previews.length > 0) {

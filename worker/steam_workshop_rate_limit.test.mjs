@@ -19,7 +19,7 @@ async function rateLimitFixture(t, env = {}) {
   const previousCaches = globalThis.caches;
   globalThis.caches = {
     async open(name) {
-      assert.equal(name, "workshop-list-sorting-v2");
+      assert.ok(["workshop-list-sorting-v2", "workshop-detail-cover-v1"].includes(name));
       return this.default;
     },
     default: {
