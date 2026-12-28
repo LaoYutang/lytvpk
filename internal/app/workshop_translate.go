@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -12,6 +13,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -93,7 +96,7 @@ func (a *App) TranslateWorkshopDescription(text string) (WorkshopTranslationResu
 		}
 		return WorkshopTranslationResult{Provider: workshopTranslateProviderCustom, Text: translated}, nil
 	default:
-		translated, err := translateWorkshopDescriptionWithMicrosoft(text)
+		translated, err := a.translateWorkshopDescriptionWithMicrosoft(text)
 		if err != nil {
 			return WorkshopTranslationResult{}, err
 		}
@@ -225,7 +228,155 @@ func normalizeYandexDetectedLanguage(lang string) string {
 	return lang
 }
 
-func translateWorkshopDescriptionWithMicrosoft(text string) (string, error) {
+const (
+	// 保守的单次请求预算。按 UTF-16 码元计数，不按 JSON 字节数计数。
+	microsoftTextLimit        = 800
+	microsoftMaxSplitDepth    = 2
+	microsoftMaxRequests      = 32
+	microsoftParagraphTimeout = time.Minute
+)
+
+// 每个段落独立计数。子块和重试共用截止时间，不返回残缺译文。
+type microsoftTranslation struct {
+	app      *App
+	attempts int
+	retried  bool
+}
+
+func (a *App) translateWorkshopDescriptionWithMicrosoft(text string) (string, error) {
+	parent := a.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, microsoftParagraphTimeout)
+	defer cancel()
+	parts := []microsoftTextPart{{text: text}}
+	if microsoftTextUnits(text) > microsoftTextLimit {
+		parts = splitMicrosoftText(text, microsoftTextLimit)
+	}
+	job := microsoftTranslation{app: a}
+	return job.translate(ctx, parts, 0)
+}
+
+func (job *microsoftTranslation) translate(ctx context.Context, parts []microsoftTextPart, depth int) (string, error) {
+	var result strings.Builder
+	block := 0
+	for _, part := range parts {
+		if part.literal {
+			result.WriteString(part.text)
+			continue
+		}
+		block++
+		translated, err := job.request(ctx, part.text)
+		if err != nil {
+			units := microsoftTextUnits(part.text)
+			if failure, ok := err.(*microsoftHTTPError); ok && failure.tooLong() && depth < microsoftMaxSplitDepth && units > 1 {
+				smaller := splitMicrosoftText(part.text, (units+1)/2)
+				// 无法再切的字素簇或保护串不能把服务端错误变成翻译成功。
+				if slices.ContainsFunc(smaller, func(p microsoftTextPart) bool { return !p.literal }) {
+					translated, err = job.translate(ctx, smaller, depth+1)
+				}
+			}
+			if err != nil {
+				return "", fmt.Errorf("微软翻译第 %d 块（%d 个 UTF-16 码元）失败: %w", block, units, err)
+			}
+		}
+		result.WriteString(translated)
+	}
+	return result.String(), nil
+}
+
+func (job *microsoftTranslation) request(ctx context.Context, text string) (string, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if job.attempts >= microsoftMaxRequests {
+			return "", fmt.Errorf("已达到单段翻译请求次数上限 %d", microsoftMaxRequests)
+		}
+		job.app.mu.RLock()
+		limited := time.Now().Before(job.app.microsoftRetryAt)
+		job.app.mu.RUnlock()
+		if limited {
+			return "", fmt.Errorf("微软翻译已限流，请稍后重试")
+		}
+		job.attempts++
+		translated, err := requestMicrosoftTranslation(ctx, text)
+		failure, ok := err.(*microsoftHTTPError)
+		if ok && failure.status == http.StatusTooManyRequests {
+			job.app.pauseMicrosoftTranslation(failure.retryAfter)
+			return "", err
+		}
+		if !ok || job.retried || job.attempts == microsoftMaxRequests {
+			return translated, err
+		}
+		delay := failure.retryDelay()
+		if deadline, set := ctx.Deadline(); delay <= 0 || (set && time.Until(deadline) <= delay) {
+			return "", err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(delay):
+			job.retried = true
+		}
+	}
+}
+
+// 前端逐段调用。429 后停止本段及后续请求，不定时补发。
+// 没有有效 Retry-After 时，用一个段落的超时窗口阻断同一轮的后续调用。
+func (a *App) pauseMicrosoftTranslation(value string) {
+	value = strings.TrimSpace(value)
+	now := time.Now()
+	until := now.Add(microsoftParagraphTimeout)
+	if seconds, err := strconv.ParseUint(value, 10, 64); err == nil && seconds > 0 {
+		const maxSeconds = uint64((1<<63 - 1) / time.Second)
+		until = now.Add(time.Duration(min(seconds, maxSeconds)) * time.Second)
+	} else if date, err := http.ParseTime(value); err == nil && date.After(now) {
+		until = date
+	}
+	a.mu.Lock()
+	if until.After(a.microsoftRetryAt) {
+		a.microsoftRetryAt = until
+	}
+	a.mu.Unlock()
+}
+
+type microsoftHTTPError struct {
+	status     int
+	code       int
+	retryAfter string
+}
+
+func (e *microsoftHTTPError) Error() string {
+	if e.code == 0 {
+		return fmt.Sprintf("翻译接口返回状态码: %d", e.status)
+	}
+	return fmt.Sprintf("翻译接口返回状态码: %d，服务码: %d", e.status, e.code)
+}
+
+func (e *microsoftHTTPError) tooLong() bool {
+	return e.status == http.StatusRequestEntityTooLarge ||
+		(e.status == http.StatusBadRequest && (e.code == 400050 || e.code == 400077))
+}
+
+func (e *microsoftHTTPError) retryDelay() time.Duration {
+	switch e.status {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		if e.retryAfter == "" {
+			return 300 * time.Millisecond
+		}
+	default:
+		return 0
+	}
+	// 不缩短服务端要求的等待时间。过长或无效时交由用户稍后再试。
+	if seconds := steamPlayerRetrySeconds(e.retryAfter); seconds > 0 && seconds <= 5 {
+		return time.Duration(seconds) * time.Second
+	}
+	return 0
+}
+
+func requestMicrosoftTranslation(ctx context.Context, text string) (string, error) {
 	endpoint := strings.TrimRight(microsoftTranslateBaseURL, "/") + "/translate?api-version=3.0&to=" + url.QueryEscape(workshopTranslateTargetMicrosoft)
 	signaturePath, err := signaturePathFromURL(endpoint)
 	if err != nil {
@@ -237,7 +388,7 @@ func translateWorkshopDescriptionWithMicrosoft(text string) (string, error) {
 		return "", err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return "", err
 	}
@@ -252,7 +403,15 @@ func translateWorkshopDescriptionWithMicrosoft(text string) (string, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", translateHTTPError(resp)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		var failure struct {
+			Error struct{ Code int }
+		}
+		_ = json.Unmarshal(body, &failure)
+		return "", &microsoftHTTPError{
+			status: resp.StatusCode, code: failure.Error.Code,
+			retryAfter: resp.Header.Get("Retry-After"),
+		}
 	}
 
 	var result []struct {

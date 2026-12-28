@@ -93,6 +93,7 @@ type App struct {
 	singletonMgr           *SingletonManager // 单例管理器
 	serverStorageMu        sync.Mutex
 	workshopHistoryMu      sync.Mutex
+	microsoftRetryAt       time.Time // mu 保护，微软限流时阻止后续段落继续发送
 	modUpdateStoreMu       sync.Mutex
 	modUpdateCheck         *modUpdateRun // mu 保护当前目录、线路和开关下共享的检测
 	snapshotMu             sync.Mutex
