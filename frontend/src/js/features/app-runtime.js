@@ -424,6 +424,7 @@ configureWorkshopBrowser({
   FetchWorkshopList,
   FetchWorkshopDetail,
   TranslateWorkshopDescription,
+  TranslateWorkshopDescriptionBatch: (texts) => window.go.app.App.TranslateWorkshopDescriptionBatch(texts),
   GetWorkshopTranslateProvider,
   GetWorkshopBrowserTarget,
   IsSelectingIP,

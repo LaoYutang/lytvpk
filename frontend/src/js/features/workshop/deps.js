@@ -8,6 +8,7 @@ export const workshopDeps = {
   FetchWorkshopList: undefined,
   FetchWorkshopDetail: undefined,
   TranslateWorkshopDescription: undefined,
+  TranslateWorkshopDescriptionBatch: undefined,
   GetWorkshopTranslateProvider: undefined,
   GetWorkshopBrowserTarget: undefined,
   IsSelectingIP: undefined,

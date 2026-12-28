@@ -243,12 +243,40 @@ type microsoftTranslation struct {
 	retried  bool
 }
 
-func (a *App) translateWorkshopDescriptionWithMicrosoft(text string) (string, error) {
+func (a *App) microsoftTranslationContext() (context.Context, context.CancelFunc) {
 	parent := a.ctx
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(parent, microsoftParagraphTimeout)
+	return context.WithTimeout(parent, microsoftParagraphTimeout)
+}
+
+// TranslateWorkshopDescriptionBatch 按输入顺序翻译前端已分组的完整片段，保留空译文的位置。
+func (a *App) TranslateWorkshopDescriptionBatch(texts []string) ([]string, error) {
+	if a.GetWorkshopTranslateProvider() != workshopTranslateProviderMicrosoft {
+		return nil, fmt.Errorf("批量翻译仅支持微软翻译")
+	}
+	if len(texts) == 0 {
+		return nil, fmt.Errorf("翻译列表为空")
+	}
+	units := 0
+	for i, text := range texts {
+		if strings.TrimSpace(text) == "" {
+			return nil, fmt.Errorf("第 %d 条描述为空，无法翻译", i+1)
+		}
+		units += microsoftTextUnits(text)
+		if units > microsoftTextLimit {
+			return nil, fmt.Errorf("批量翻译超过 %d 个 UTF-16 码元", microsoftTextLimit)
+		}
+	}
+	ctx, cancel := a.microsoftTranslationContext()
+	defer cancel()
+	job := microsoftTranslation{app: a}
+	return job.request(ctx, texts)
+}
+
+func (a *App) translateWorkshopDescriptionWithMicrosoft(text string) (string, error) {
+	ctx, cancel := a.microsoftTranslationContext()
 	defer cancel()
 	parts := []microsoftTextPart{{text: text}}
 	if microsoftTextUnits(text) > microsoftTextLimit {
@@ -267,7 +295,7 @@ func (job *microsoftTranslation) translate(ctx context.Context, parts []microsof
 			continue
 		}
 		block++
-		translated, err := job.request(ctx, part.text)
+		translated, err := job.requestPart(ctx, part.text)
 		if err != nil {
 			units := microsoftTextUnits(part.text)
 			if failure, ok := err.(*microsoftHTTPError); ok && failure.tooLong() && depth < microsoftMaxSplitDepth && units > 1 {
@@ -286,37 +314,48 @@ func (job *microsoftTranslation) translate(ctx context.Context, parts []microsof
 	return result.String(), nil
 }
 
-func (job *microsoftTranslation) request(ctx context.Context, text string) (string, error) {
+func (job *microsoftTranslation) requestPart(ctx context.Context, text string) (string, error) {
+	results, err := job.request(ctx, []string{text})
+	if err != nil {
+		return "", err
+	}
+	if results[0] == "" {
+		return "", fmt.Errorf("Microsoft 翻译没有返回结果")
+	}
+	return results[0], nil
+}
+
+func (job *microsoftTranslation) request(ctx context.Context, texts []string) ([]string, error) {
 	for {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return nil, err
 		}
 		if job.attempts >= microsoftMaxRequests {
-			return "", fmt.Errorf("已达到单段翻译请求次数上限 %d", microsoftMaxRequests)
+			return nil, fmt.Errorf("已达到单段翻译请求次数上限 %d", microsoftMaxRequests)
 		}
 		job.app.mu.RLock()
 		limited := time.Now().Before(job.app.microsoftRetryAt)
 		job.app.mu.RUnlock()
 		if limited {
-			return "", fmt.Errorf("微软翻译已限流，请稍后重试")
+			return nil, fmt.Errorf("微软翻译已限流，请稍后重试")
 		}
 		job.attempts++
-		translated, err := requestMicrosoftTranslation(ctx, text)
+		translated, err := requestMicrosoftTranslation(ctx, texts)
 		failure, ok := err.(*microsoftHTTPError)
 		if ok && failure.status == http.StatusTooManyRequests {
 			job.app.pauseMicrosoftTranslation(failure.retryAfter)
-			return "", err
+			return nil, err
 		}
 		if !ok || job.retried || job.attempts == microsoftMaxRequests {
 			return translated, err
 		}
 		delay := failure.retryDelay()
 		if deadline, set := ctx.Deadline(); delay <= 0 || (set && time.Until(deadline) <= delay) {
-			return "", err
+			return nil, err
 		}
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(delay):
 			job.retried = true
 		}
@@ -376,21 +415,25 @@ func (e *microsoftHTTPError) retryDelay() time.Duration {
 	return 0
 }
 
-func requestMicrosoftTranslation(ctx context.Context, text string) (string, error) {
+func requestMicrosoftTranslation(ctx context.Context, texts []string) ([]string, error) {
 	endpoint := strings.TrimRight(microsoftTranslateBaseURL, "/") + "/translate?api-version=3.0&to=" + url.QueryEscape(workshopTranslateTargetMicrosoft)
 	signaturePath, err := signaturePathFromURL(endpoint)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
-	payload, err := json.Marshal([]map[string]string{{"Text": text}})
+	body := make([]struct{ Text string }, len(texts))
+	for i, text := range texts {
+		body[i].Text = text
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36")
@@ -398,7 +441,7 @@ func requestMicrosoftTranslation(ctx context.Context, text string) (string, erro
 
 	resp, err := workshopTranslateClient.Do(req)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
@@ -408,7 +451,7 @@ func requestMicrosoftTranslation(ctx context.Context, text string) (string, erro
 			Error struct{ Code int }
 		}
 		_ = json.Unmarshal(body, &failure)
-		return "", &microsoftHTTPError{
+		return nil, &microsoftHTTPError{
 			status: resp.StatusCode, code: failure.Error.Code,
 			retryAfter: resp.Header.Get("Retry-After"),
 		}
@@ -420,12 +463,21 @@ func requestMicrosoftTranslation(ctx context.Context, text string) (string, erro
 		} `json:"translations"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", err
+		return nil, err
 	}
-	if len(result) == 0 || len(result[0].Translations) == 0 || strings.TrimSpace(result[0].Translations[0].Text) == "" {
-		return "", fmt.Errorf("Microsoft 翻译没有返回结果")
+	if len(result) == 0 {
+		return nil, fmt.Errorf("Microsoft 翻译没有返回结果")
 	}
-	return result[0].Translations[0].Text, nil
+	if len(result) != len(texts) {
+		return nil, fmt.Errorf("微软翻译返回条数不符，期望 %d 条，收到 %d 条", len(texts), len(result))
+	}
+	translated := make([]string, len(result))
+	for i, item := range result {
+		if len(item.Translations) != 0 && strings.TrimSpace(item.Translations[0].Text) != "" {
+			translated[i] = item.Translations[0].Text
+		}
+	}
+	return translated, nil
 }
 
 func translateHTTPError(resp *http.Response) error {

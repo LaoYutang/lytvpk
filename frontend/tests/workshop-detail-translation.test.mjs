@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { workshopDeps } from "../src/js/features/workshop/deps.js";
-import { bindWorkshopDetailTranslation } from "../src/js/features/workshop/detail-translation.js";
+import { layoutWorkshopDescription } from "../src/js/features/workshop/detail-description.js";
+import { bindWorkshopDetailTranslation, splitDescriptionParagraphs } from "../src/js/features/workshop/detail-translation.js";
 import { translateWorkshopText } from "../src/js/features/workshop/detail-translation-text.js";
 
 test("falls back to translating around terms that the provider changes", async () => {
@@ -143,9 +144,10 @@ function element(text = "") {
 const isHidden = (node) => node.hidden || node.classList.contains("hidden");
 
 let nextID = 1_000_000;
-function bindDetail(t, { title, description, translate, isCurrent = () => true }) {
-  const detail = Object.freeze({ publishedfileid: String(nextID++), title, description });
+function bindDetail(t, { title = "", description, translate, batch, isCurrent = () => true, publishedfileid = String(nextID++) }) {
+  const detail = Object.freeze({ publishedfileid, title, description });
   const calls = [];
+  const batches = [];
   const notices = [];
   const button = element();
   const icon = element();
@@ -156,7 +158,7 @@ function bindDetail(t, { title, description, translate, isCurrent = () => true }
   const heading = element(title);
   let originalTitle;
   heading.after = (node) => { originalTitle = node; };
-  const paragraphs = description.trim() ? description.trim().split(/\n\n+/) : [];
+  const paragraphs = splitDescriptionParagraphs(description);
   const originals = paragraphs.map((paragraph) => element(paragraph));
   const results = paragraphs.map(() => {
     const result = element();
@@ -189,6 +191,10 @@ function bindDetail(t, { title, description, translate, isCurrent = () => true }
       calls.push(text);
       return { provider: "microsoft", text: await translate(text) };
     },
+    TranslateWorkshopDescriptionBatch: batch && (async (texts) => {
+      batches.push([...texts]);
+      return batch(texts);
+    }),
     showNotification: (message) => notices.push(message),
     showError: (message) => notices.push(message),
   });
@@ -198,7 +204,7 @@ function bindDetail(t, { title, description, translate, isCurrent = () => true }
     else globalThis.document = previousDocument;
   });
   bindWorkshopDetailTranslation(view, detail, isCurrent);
-  return { detail, button, heading, originalTitle, originals, results, calls, notices };
+  return { detail, button, heading, originalTitle, originals, results, calls, batches, notices };
 }
 
 test("description originals stay visible in bilingual and original-only modes", async (t) => {
@@ -346,4 +352,155 @@ test("a stale detail cannot publish a delayed failed or successful translation",
   assert.equal(fixture.heading.textContent, "Pending title");
   assert.equal(fixture.results[0].textContent.includes("过时"), false);
   assert.deepEqual(fixture.notices, []);
+});
+
+test("headings, item continuations and separate lines keep their own bilingual slots in one batch", async (t) => {
+  const fixture = bindDetail(t, {
+    title: "Patch notes",
+    description: "[h1]Changes[/h1][list]\r\n[*][b]First[/b]\r\ncontinued\r\n[*][img]preview[/img]\r\n[*]Second[/list]\r\nAfter\r\nNext\r\n \t\r\nLast",
+    batch: () => ["更新说明", "改动", "第一项及续文", "第二项", "其后", "下一行", "最后"],
+  });
+  await fixture.button.click();
+  assert.deepEqual(fixture.batches, [["Patch notes", "Changes", "First\ncontinued", "Second", "After", "Next", "Last"]]);
+  assert.deepEqual(fixture.calls, []);
+  assert.equal(fixture.heading.textContent, "更新说明");
+  assert.deepEqual(fixture.originals.map(node => node.textContent), [
+    "[h1]Changes[/h1]", "[b]First[/b]\ncontinued", "[img]preview[/img]", "Second", "After", "Next", "Last",
+  ]);
+  assert.deepEqual(fixture.results.map(node => node.textContent), ["改动", "第一项及续文", "", "第二项", "其后", "下一行", "最后"]);
+  assert.equal(isHidden(fixture.results[2]), true);
+});
+
+test("nested lists close inside their parent item and preserve inline links and slot indices", () => {
+  const link = "[url=https://example.org/help]Read help[/url]";
+  const { paragraphs, html } = layoutWorkshopDescription(
+    "[h2]Guide[/h2][list][*]Main[list=a][*]Child[*]" + link + "[/list]Tail[*]Next[/list]\n\nDone",
+    text => text,
+  );
+  assert.deepEqual(paragraphs, ["[h2]Guide[/h2]", "Main", "Child", link, "Tail", "Next", "Done"]);
+  assert.match(html, /<ol type="a" class="bbcode-list">/);
+  assert.match(html, /is-heading" data-description-paragraph-index="0"/);
+  assert.match(html, /is-separated" data-description-paragraph-index="6"/);
+  const order = [...html.matchAll(/<(\/?(?:li|ol|ul))\b|data-description-paragraph-index="(\d+)"/g)];
+  assert.deepEqual(order.map(([, tag, index]) => tag ?? index), [
+    "0", "ul", "li", "1", "ol", "li", "2", "/li", "li", "3", "/li", "/ol", "4", "/li", "li", "5", "/li", "/ul", "6",
+  ]);
+  assert.deepEqual([...html.matchAll(/data-description-paragraph-translation="(\d+)"/g)].map(m => Number(m[1])),
+    paragraphs.map((_, i) => i));
+});
+
+test("multiline formatting and protected blocks stay intact between ordinary paragraphs", () => {
+  const blocks = [
+    "Before", "[h3]Two\nlines[/h3]", "[b]Bold\ncontinued[/b]",
+    "[url=https://example.org]Link\nlabel[/url]", "[code]one\n\n[*]two[/code]", "After",
+  ];
+  assert.deepEqual(splitDescriptionParagraphs(blocks.join("\r\n")), blocks);
+});
+
+test("a missing middle translation never shifts a later result onto the wrong item", async (t) => {
+  const fixture = bindDetail(t, {
+    description: "First\nMiddle\nLast",
+    batch: () => ["第一项", "", "最后一项"],
+  });
+  await fixture.button.click();
+  assert.deepEqual(fixture.results.map(node => node.textContent), ["第一项", "这一段翻译失败", "最后一项"]);
+  assert.deepEqual(fixture.notices, ["部分内容翻译失败，已保留对应原文"]);
+  assert.deepEqual(fixture.calls, []);
+});
+
+test("a shortened response with unknown missing indices rejects the entire batch", async (t) => {
+  const fixture = bindDetail(t, {
+    description: "First\nMiddle\nLast",
+    batch: () => ["第一项", "最后一项"],
+  });
+  await fixture.button.click();
+  assert.deepEqual(fixture.results.map(node => node.textContent), Array(3).fill("这一段翻译失败"));
+  assert.match(fixture.notices[0], /翻译结果数量不匹配/);
+  assert.deepEqual(fixture.calls, []);
+});
+
+test("repeated rows share requests and toggling or reopening the same detail reuses translations", async (t) => {
+  const options = {
+    publishedfileid: String(nextID++),
+    description: "First\nSecond\nFirst",
+    batch: () => ["第一项", "第二项"],
+  };
+  for (const opening of ["initial", "cached"]) {
+    await t.test(opening, async (t) => {
+      const fixture = bindDetail(t, options);
+      await fixture.button.click();
+      await fixture.button.click();
+      assert.ok(fixture.results.every(isHidden));
+      await fixture.button.click();
+      assert.deepEqual(fixture.results.map(node => node.textContent), ["第一项", "第二项", "第一项"]);
+      assert.deepEqual(fixture.batches, opening === "initial" ? [["First", "Second"]] : []);
+      assert.deepEqual(fixture.calls, []);
+    });
+  }
+});
+
+test("Microsoft groups by UTF-16 units and sends an oversized row intact to the single-text backend", async (t) => {
+  const prefix = "a".repeat(399);
+  const emoji = "b" + "🤖".repeat(200);
+  const oversized = "c" + "🤖".repeat(400);
+  const fixture = bindDetail(t, {
+    description: [prefix, emoji, "Small", "Other", oversized, "End", "Final"].join("\n"),
+    batch: texts => texts.map(text => "译" + text[0]),
+    translate: () => "长段",
+  });
+  await fixture.button.click();
+  assert.deepEqual(fixture.batches, [[prefix, emoji], ["Small", "Other"], ["End", "Final"]]);
+  assert.deepEqual(fixture.calls, [oversized]);
+  assert.deepEqual(fixture.results.map(node => node.textContent), ["译a", "译b", "译S", "译O", "长段", "译E", "译F"]);
+});
+
+test("leaving the detail while a batch is pending stops the queue and suppresses late results", async (t) => {
+  let active = true;
+  const pending = Promise.withResolvers();
+  const first = ["a".repeat(400), "b".repeat(400)];
+  const fixture = bindDetail(t, {
+    description: [...first, "Later", "Last"].join("\n"),
+    isCurrent: () => active,
+    batch: () => pending.promise,
+  });
+  const click = fixture.button.click();
+  await setImmediate();
+  assert.deepEqual(fixture.batches, [first]);
+  active = false;
+  pending.resolve(["过时一", "过时二"]);
+  await click;
+  assert.deepEqual(fixture.batches, [first]);
+  assert.deepEqual(fixture.calls, []);
+  assert.ok(fixture.results.every(node => !node.textContent.includes("过时")));
+  assert.deepEqual(fixture.notices, []);
+});
+
+test("a rate-limited batch stops queued work without retrying individual items", async (t) => {
+  const first = ["a".repeat(400), "b".repeat(400)];
+  const fixture = bindDetail(t, {
+    description: [...first, "Queued"].join("\n"),
+    batch: () => { throw new Error("HTTP 429"); },
+  });
+  await fixture.button.click();
+  assert.deepEqual(fixture.batches, [first]);
+  assert.deepEqual(fixture.calls, []);
+  assert.ok(fixture.results.every(isHidden));
+  assert.equal(fixture.notices.length, 1);
+  assert.match(fixture.notices[0], /429/);
+});
+
+test("a later rate limit keeps completed rows and shows one notice for the stopped queue", async (t) => {
+  const first = ["a".repeat(400), "b".repeat(400)];
+  const fixture = bindDetail(t, {
+    description: [...first, "Next", "Later", "c".repeat(800)].join("\n"),
+    batch: texts => {
+      if (texts[0] === "Next") throw "翻译接口返回状态码: 429，服务码: 429001";
+      return ["第一条", "第二条"];
+    },
+  });
+  await fixture.button.click();
+  assert.deepEqual(fixture.batches, [first, ["Next", "Later"]]);
+  assert.deepEqual(fixture.calls, []);
+  assert.deepEqual(fixture.results.map(node => node.textContent), ["第一条", "第二条", "", "", ""]);
+  assert.deepEqual(fixture.notices, ["翻译已停止，已保留完成的译文和其余原文"]);
 });
