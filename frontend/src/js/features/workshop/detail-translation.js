@@ -1,4 +1,6 @@
 import { workshopDeps } from "./deps.js";
+import { layoutWorkshopDescription } from "./detail-description.js";
+import { createMicrosoftBatchRequest, stopsMicrosoftBatch } from "./detail-translation-batch.js";
 import { translateWorkshopText } from "./detail-translation-text.js";
 import { escapeHtml, getWorkshopItemId } from "./utils.js";
 
@@ -7,11 +9,7 @@ const translationCache = new Map();
 const WORKSHOP_TRANSLATION_TARGET = "zh-Hans";
 
 export function splitDescriptionParagraphs(text) {
-  return String(text || "")
-    .replace(/\r\n/g, "\n")
-    .split(/\n[ \t]*\n+/)
-    .map((paragraph) => paragraph.trim())
-    .filter(Boolean);
+  return layoutWorkshopDescription(text).paragraphs;
 }
 
 export function stripDescriptionFormattingTags(text) {
@@ -32,7 +30,7 @@ function descriptionToPlainText(text = "") {
     .trim();
 }
 
-export function bindWorkshopDetailTranslation(detailView, detail, isCurrentDetail) {
+export function bindWorkshopDetailTranslation(detailView, detail, isCurrentDetail, sourceParagraphs) {
   const button = detailView.querySelector("[data-translate-description-btn]");
   if (!button) return;
 
@@ -43,9 +41,9 @@ export function bindWorkshopDetailTranslation(detailView, detail, isCurrentDetai
   titleCaption.textContent = originalTitle;
   heading.after(titleCaption);
 
-  const paragraphs = splitDescriptionParagraphs(detail.description);
+  const paragraphs = sourceParagraphs ?? splitDescriptionParagraphs(detail.description);
   const segments = Array.from(detailView.querySelectorAll("[data-description-paragraph-index]"), (paragraph, index) => ({
-    text: descriptionToPlainText(paragraphs[index]),
+    text: descriptionToPlainText(paragraphs[paragraph.dataset?.descriptionParagraphIndex ?? index]),
     output: paragraph.querySelector(".detail-paragraph-translation"),
     translation: "",
     failed: false,
@@ -90,21 +88,28 @@ export function bindWorkshopDetailTranslation(detailView, detail, isCurrentDetai
 
     updateButton(true);
     const failures = [];
+    let batchStopped = false;
     try {
       const provider = (await workshopDeps.GetWorkshopTranslateProvider?.()) || "microsoft";
       if (!isCurrent()) return;
+
+      const single = async (input) => {
+        const result = await workshopDeps.TranslateWorkshopDescription(input);
+        if (result?.provider && result.provider !== provider) {
+          throw new Error("翻译服务已更改，请重试");
+        }
+        return result?.text;
+      };
+      const batch = provider === "microsoft" && workshopDeps.TranslateWorkshopDescriptionBatch;
+      const request = batch ? createMicrosoftBatchRequest(single, batch, isCurrent) : single;
 
       const translate = async (text, isTitle = false) => {
         const key = JSON.stringify([itemId, provider, isTitle, text]);
         if (translationCache.has(key)) return translationCache.get(key);
 
-        const translated = await translateWorkshopText(text, async (input) => {
-          const result = await workshopDeps.TranslateWorkshopDescription(input);
-          if (result?.provider && result.provider !== provider) {
-            throw new Error("翻译服务已更改，请重试");
-          }
-          return result?.text;
-        }, { isTitle, targetLanguage: WORKSHOP_TRANSLATION_TARGET, isCurrent });
+        const translated = await translateWorkshopText(text, request, {
+          isTitle, targetLanguage: WORKSHOP_TRANSLATION_TARGET, isCurrent,
+        });
         const changed = normalizeText(translated) === normalizeText(text) ? "" : translated;
         if (isCurrent()) translationCache.set(key, changed);
         return changed;
@@ -120,18 +125,28 @@ export function bindWorkshopDetailTranslation(detailView, detail, isCurrentDetai
         }
       };
 
+      const translateSegment = async (segment) => {
+        if (!isCurrent()) return;
+        // The button shows progress for the queue. Avoid adding a spinner to every list item.
+        if (batch) renderParagraphTranslation(segment, false);
+        else showParagraphLoading(segment.output);
+        try {
+          segment.translation = await translate(segment.text);
+          segment.failed = false;
+        } catch (error) {
+          failures.push(error);
+          const stopped = batch && stopsMicrosoftBatch(error);
+          if (stopped) batchStopped = true;
+          segment.failed = !stopped;
+        }
+        if (isCurrent()) renderParagraphTranslation(segment, true);
+      };
+
       const translateDescription = async () => {
+        if (batch) return Promise.all(segments.map(translateSegment));
         for (const segment of segments) {
           if (!isCurrent()) return;
-          showParagraphLoading(segment.output);
-          try {
-            segment.translation = await translate(segment.text);
-            segment.failed = false;
-          } catch (error) {
-            failures.push(error);
-            segment.failed = true;
-          }
-          if (isCurrent()) renderParagraphTranslation(segment, true);
+          await translateSegment(segment);
         }
       };
 
@@ -143,7 +158,7 @@ export function bindWorkshopDetailTranslation(detailView, detail, isCurrentDetai
         hasTranslation = Boolean(translatedTitle) || segments.some((segment) => segment.translation);
         viewingTranslation = hasTranslation;
         updateButton();
-        reportTranslationResult(hasTranslation, failures);
+        reportTranslationResult(hasTranslation, failures, batchStopped);
       }
     }
   });
@@ -178,8 +193,10 @@ function normalizeText(text) {
   return String(text || "").replace(/\s+/g, " ").trim();
 }
 
-function reportTranslationResult(hasTranslation, failures) {
-  if (failures.length && hasTranslation) {
+function reportTranslationResult(hasTranslation, failures, batchStopped) {
+  if (batchStopped && hasTranslation) {
+    workshopDeps.showNotification?.("翻译已停止，已保留完成的译文和其余原文", "info");
+  } else if (failures.length && hasTranslation) {
     workshopDeps.showNotification?.("部分内容翻译失败，已保留对应原文", "info");
   } else if (failures.length) {
     const error = failures[0];

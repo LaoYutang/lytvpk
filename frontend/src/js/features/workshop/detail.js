@@ -4,9 +4,9 @@ import { getWorkshopRoute, isCurrentWorkshopRoute, subscribeWorkshopRouteChange,
 import { createWorkshopRequestError } from "./request-error.js";
 import { appendWorkshopDetailId } from "./detail-id.js";
 import { getWorkshopDetailScrollTop, restoreWorkshopDetailScroll } from "./detail-scroll.js";
+import { layoutWorkshopDescription } from "./detail-description.js";
 import {
   bindWorkshopDetailTranslation,
-  splitDescriptionParagraphs,
   stripDescriptionFormattingTags,
 } from "./detail-translation.js";
 import {
@@ -335,7 +335,7 @@ function renderDetailTitle(detail) {
   return `<div class="detail-title-text"><h1 class="detail-title-large">${escapeHtml(detail.title)}</h1></div>`;
 }
 
-function renderItemDetail(detail, parentDetail) {
+function renderItemDetail(detail, parentDetail, description) {
   return `
     <div class="detail-container">
         ${renderDetailHeader(parentDetail)}
@@ -350,13 +350,13 @@ function renderItemDetail(detail, parentDetail) {
               </div>
           </div>
           ${renderRequiredItems(detail)}
-          ${renderDescriptionBox(detail, "MOD 介绍")}
+          ${renderDescriptionBox(detail, "MOD 介绍", description)}
         </div>
     </div>
   `;
 }
 
-function renderCollectionDetail(detail, parentDetail) {
+function renderCollectionDetail(detail, parentDetail, description) {
   return `
     <div class="detail-container">
         ${renderDetailHeader(parentDetail)}
@@ -374,13 +374,13 @@ function renderCollectionDetail(detail, parentDetail) {
               </div>
           </div>
           ${renderCollectionItems(detail)}
-          ${renderDescriptionBox(detail, "合集介绍")}
+          ${renderDescriptionBox(detail, "合集介绍", description)}
         </div>
     </div>
   `;
 }
 
-function renderDescriptionBox(detail, title) {
+function renderDescriptionBox(detail, title, description) {
   const hasDescription = Boolean(String(detail.description || "").trim());
   const canTranslate = hasDescription || Boolean(String(detail.title || "").trim());
   return `
@@ -397,27 +397,10 @@ function renderDescriptionBox(detail, title) {
           }
         </div>
         <div class="detail-description-text" data-description-text>${
-          hasDescription ? formatDescriptionParagraphs(detail.description) : "暂无描述"
+          hasDescription ? description.html : "暂无描述"
         }</div>
     </div>
   `;
-}
-
-function formatDescriptionParagraphs(text) {
-  const paragraphs = splitDescriptionParagraphs(text);
-  if (paragraphs.length === 0) {
-    return "";
-  }
-
-  return paragraphs
-    .map(
-      (paragraph, index) => `
-        <div class="detail-description-paragraph" data-description-paragraph-index="${index}">
-          <div class="detail-description-original">${formatDescription(paragraph)}</div>
-          <div class="detail-paragraph-translation hidden" data-description-paragraph-translation="${index}"></div>
-        </div>`
-    )
-    .join("");
 }
 
 function returnToParentDetail(options) {
@@ -445,12 +428,13 @@ function renderWorkshopDetail(detail, options = {}) {
     saveWatchLaterItems(nextItems);
   }
 
+  const description = layoutWorkshopDescription(detail.description, formatDescription);
   detailView.innerHTML = isWorkshopCollection(detail)
-    ? renderCollectionDetail(detail, parentDetail)
-    : renderItemDetail(detail, parentDetail);
+    ? renderCollectionDetail(detail, parentDetail, description)
+    : renderItemDetail(detail, parentDetail, description);
   appendInstalledBadge(detailView.querySelector(".detail-tags-row"), detail);
   appendWorkshopDetailId(detailView, detail.publishedfileid, options.requestedWorkshopId, isCurrentDetail);
-  bindWorkshopDetailTranslation(detailView, detail, isCurrentDetail);
+  bindWorkshopDetailTranslation(detailView, detail, isCurrentDetail, description.paragraphs);
 
   const back = document.getElementById("back-to-list-btn");
   if (!parentDetail && options.onReturn) back.querySelector("span").textContent = "返回更新列表";
@@ -591,15 +575,15 @@ function formatDescription(text) {
     .replace(/'/g, "&#039;");
 
   const tags = [
-    { regex: /\[h1\](.*?)\[\/h1\]/gi, replace: "<h3>$1</h3>" },
-    { regex: /\[h2\](.*?)\[\/h2\]/gi, replace: "<h4>$1</h4>" },
-    { regex: /\[h3\](.*?)\[\/h3\]/gi, replace: "<h5>$1</h5>" },
-    { regex: /\[b\](.*?)\[\/b\]/gi, replace: "<strong>$1</strong>" },
-    { regex: /\[u\](.*?)\[\/u\]/gi, replace: "<u>$1</u>" },
-    { regex: /\[i\](.*?)\[\/i\]/gi, replace: "<em>$1</em>" },
-    { regex: /\[strike\](.*?)\[\/strike\]/gi, replace: "<del>$1</del>" },
+    { regex: /\[h1\](.*?)\[\/h1\]/gis, replace: "<h3>$1</h3>" },
+    { regex: /\[h2\](.*?)\[\/h2\]/gis, replace: "<h4>$1</h4>" },
+    { regex: /\[h3\](.*?)\[\/h3\]/gis, replace: "<h5>$1</h5>" },
+    { regex: /\[b\](.*?)\[\/b\]/gis, replace: "<strong>$1</strong>" },
+    { regex: /\[u\](.*?)\[\/u\]/gis, replace: "<u>$1</u>" },
+    { regex: /\[i\](.*?)\[\/i\]/gis, replace: "<em>$1</em>" },
+    { regex: /\[strike\](.*?)\[\/strike\]/gis, replace: "<del>$1</del>" },
     {
-      regex: /\[spoiler\](.*?)\[\/spoiler\]/gi,
+      regex: /\[spoiler\](.*?)\[\/spoiler\]/gis,
       replace: '<span class="spoiler">$1</span>',
     },
     { regex: /\[hr\]/gi, replace: "<hr>" },
@@ -620,15 +604,15 @@ function formatDescription(text) {
     { regex: /\[td\](.*?)\[\/td\]/gis, replace: "<td>$1</td>" },
     { regex: /\[th\](.*?)\[\/th\]/gis, replace: "<th>$1</th>" },
     {
-      regex: /\[size=(\d+)\](.*?)\[\/size\]/gi,
+      regex: /\[size=(\d+)\](.*?)\[\/size\]/gis,
       replace: '<span style="font-size:$1pt">$2</span>',
     },
     {
-      regex: /\[color=([^\]]+)\](.*?)\[\/color\]/gi,
+      regex: /\[color=([^\]]+)\](.*?)\[\/color\]/gis,
       replace: '<span style="color:$1">$2</span>',
     },
     {
-      regex: /\[font=([^\]]+)\](.*?)\[\/font\]/gi,
+      regex: /\[font=([^\]]+)\](.*?)\[\/font\]/gis,
       replace: '<span style="font-family:$1">$2</span>',
     },
     {
@@ -654,7 +638,7 @@ function formatDescription(text) {
   });
 
   html = html.replace(
-    /\[url=(.*?)\](.*?)\[\/url\]/gi,
+    /\[url=([^\]\n]+)\](.*?)\[\/url\]/gis,
     (match, url, content) => {
       return `<a href="javascript:void(0)" onclick="window.BrowserOpenURL('${url}')" class="bbcode-link">${content}</a>`;
     }

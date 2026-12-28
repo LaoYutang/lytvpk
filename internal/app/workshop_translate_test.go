@@ -179,20 +179,122 @@ func TestTranslateWorkshopDescriptionWithMicrosoftSignature(t *testing.T) {
 // 只替换传输层，走与 Wails 相同的入口、编码和响应处理。
 func mockMicrosoftTranslation(t *testing.T, reply func(*http.Request, string) (*http.Response, error)) {
 	t.Helper()
+	mockMicrosoftTranslationBatch(t, func(req *http.Request, texts []string) (*http.Response, error) {
+		if len(texts) != 1 {
+			t.Fatalf("expected a single text, got %d", len(texts))
+		}
+		return reply(req, texts[0])
+	})
+}
+
+func mockMicrosoftTranslationBatch(t *testing.T, reply func(*http.Request, []string) (*http.Response, error)) {
+	t.Helper()
 	original := workshopTranslateClient
 	t.Cleanup(func() { workshopTranslateClient = original })
 	client := *original
 	client.Transport = workshopRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		var body []struct{ Text string }
-		if err := json.NewDecoder(req.Body).Decode(&body); err != nil || len(body) != 1 {
+		var body []map[string]string
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil || len(body) == 0 {
 			t.Fatalf("invalid translation payload: %v", err)
 		}
-		if body[0].Text == "" || microsoftTextUnits(body[0].Text) > 800 {
-			t.Fatalf("unexpected chunk size: %d", microsoftTextUnits(body[0].Text))
+		texts := make([]string, len(body))
+		units := 0
+		for i, item := range body {
+			texts[i] = item["Text"]
+			units += microsoftTextUnits(texts[i])
+			if len(item) != 1 || texts[i] == "" || units > 800 {
+				t.Fatalf("invalid translation item %d, total units=%d", i, units)
+			}
 		}
-		return reply(req, body[0].Text)
+		return reply(req, texts)
 	})
 	workshopTranslateClient = &client
+}
+
+func TestMicrosoftTranslationBatchPreservesPositions(t *testing.T) {
+	input := []string{"same", "  \n🤖", strings.Repeat("中", 787), "same"} // 800 UTF-16 码元
+	calls := 0
+	mockMicrosoftTranslationBatch(t, func(r *http.Request, texts []string) (*http.Response, error) {
+		calls++
+		if !slices.Equal(texts, input) {
+			t.Fatalf("batch changed: %q", texts)
+		}
+		return workshopJSONResponse(r, `[
+			{"translations":[{"text":"第一项"}]},
+			{"translations":[]},
+			{"translations":[{"text":"  "}]},
+			{"translations":[{"text":"第四项"}]}
+		]`), nil
+	})
+	got, err := (&App{}).TranslateWorkshopDescriptionBatch(input)
+	if err != nil || calls != 1 || !slices.Equal(got, []string{"第一项", "", "", "第四项"}) {
+		t.Fatalf("calls=%d result=%q err=%v", calls, got, err)
+	}
+}
+
+func TestMicrosoftTranslationBatchRejectsBeforeRequest(t *testing.T) {
+	mockMicrosoftTranslationBatch(t, func(*http.Request, []string) (*http.Response, error) {
+		t.Fatal("invalid batch sent a request")
+		return nil, nil
+	})
+	for _, tc := range []struct {
+		provider string
+		input    []string
+	}{
+		{"", nil},
+		{"", []string{"ok", ""}},
+		{"", []string{"ok", " \r\n "}},
+		{"", []string{strings.Repeat("a", 799), "🤖"}},
+		{"", []string{strings.Repeat("中", 801)}},
+		{"yandex", []string{"test"}},
+		{"custom", []string{"test"}},
+	} {
+		a := &App{workshopTranslateProvider: tc.provider}
+		if got, err := a.TranslateWorkshopDescriptionBatch(tc.input); err == nil || got != nil {
+			t.Fatalf("invalid batch accepted: provider=%s result=%q err=%v", tc.provider, got, err)
+		}
+	}
+}
+
+func TestMicrosoftTranslationBatchRequiresExactCount(t *testing.T) {
+	for _, payload := range []string{`[]`, `[{"translations":[{"text":"错位"}]}]`, `[{},{},{}]`} {
+		t.Run(payload, func(t *testing.T) {
+			mockMicrosoftTranslationBatch(t, func(r *http.Request, _ []string) (*http.Response, error) {
+				return workshopJSONResponse(r, payload), nil
+			})
+			if got, err := (&App{}).TranslateWorkshopDescriptionBatch([]string{"a", "b"}); err == nil || got != nil {
+				t.Fatalf("unexpected mapping: %q err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestMicrosoftTranslationBatchSharesCooldown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := &App{}
+		calls := 0
+		mockMicrosoftTranslationBatch(t, func(r *http.Request, _ []string) (*http.Response, error) {
+			calls++
+			resp := workshopJSONResponse(r, `{"error":{"code":429001}}`)
+			resp.StatusCode = http.StatusTooManyRequests
+			resp.Header.Set("Retry-After", "2")
+			return resp, nil
+		})
+		input := []string{"first", "second"}
+		if got, err := a.TranslateWorkshopDescriptionBatch(input); err == nil || got != nil || !strings.Contains(err.Error(), "429001") {
+			t.Fatalf("batch limit result=%v err=%v", got, err)
+		}
+		if _, err := a.TranslateWorkshopDescription("single"); err == nil || calls != 1 {
+			t.Fatalf("batch did not stop single request: calls=%d err=%v", calls, err)
+		}
+		time.Sleep(2 * time.Second)
+		if _, err := a.TranslateWorkshopDescription("single"); err == nil || calls != 2 {
+			t.Fatalf("expected second 429: calls=%d err=%v", calls, err)
+		}
+		if _, err := a.TranslateWorkshopDescriptionBatch(input); err == nil || calls != 2 {
+			t.Fatalf("single did not stop batch request: calls=%d err=%v", calls, err)
+		}
+	})
 }
 
 func TestMicrosoftTranslationBoundaries(t *testing.T) {
@@ -301,6 +403,7 @@ func TestMicrosoftTranslationFailureLimits(t *testing.T) {
 		{"unavailable", 503, "busy", "", 2, 300 * time.Millisecond},
 		{"malformed", 200, "invalid", "", 1, 0},
 		{"empty", 200, "[]", "", 1, 0},
+		{"blank translation", 200, `[{"translations":[{"text":" "}]}]`, "", 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

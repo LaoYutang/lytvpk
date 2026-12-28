@@ -1541,8 +1541,37 @@ html.dark-mode .thumbnail-item:not(.active) {
   white-space: normal;
 }
 
-.detail-description-paragraph + .detail-description-paragraph {
+.detail-description-text .detail-description-paragraph {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.detail-description-text .detail-description-paragraph.is-separated:not(:first-child),
+.detail-description-text .detail-description-paragraph.is-heading:not(:first-child) {
   margin-top: 24px;
+}
+
+.detail-description-text .detail-description-original {
+  margin: 0;
+}
+
+.detail-description-text ol.bbcode-list {
+  list-style-type: decimal;
+}
+
+.detail-description-text ol.bbcode-list[type="a"] {
+  list-style-type: lower-alpha;
+}
+
+.detail-description-text .bbcode-list .detail-paragraph-translation {
+  margin: 3px 0 10px;
+  padding: 3px 9px;
+  border-left-width: 2px;
+  line-height: 1.55;
+}
+
+.detail-description-text .is-heading > .detail-paragraph-translation {
+  font-weight: 700;
 }
 
 .detail-description-original > :first-child {
