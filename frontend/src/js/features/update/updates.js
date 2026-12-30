@@ -1,3 +1,5 @@
+import { showInfo } from "../../core/toast.js";
+
 let getConfig;
 let saveConfig;
 let EventsOn;
@@ -157,7 +159,7 @@ function setReleaseNotesView(container, buttons, rawNote, view) {
 
 // 启动、关于页和设置页共享检查。弹窗关闭前保留对应版本，避免覆盖后端待下载的包。
 export function getUpdateInfo(check = CheckUpdate) {
-  if (activeUpdate) return Promise.resolve(activeUpdate);
+  if (activeUpdate) return Promise.resolve(activeUpdate.info);
   if (!pendingCheck) {
     pendingCheck = Promise.resolve(check()).finally(() => { pendingCheck = null; });
   }
@@ -251,17 +253,24 @@ export async function manualCheckUpdate() {
 
 // 显示更新弹窗
 export async function showUpdateModal(info) {
-  if (activeUpdate) return;
-  activeUpdate = info;
+  if (activeUpdate) {
+    // 再次检查时恢复原进度，不重复测速或下载。
+    if (activeUpdate.downloading) {
+      document.getElementById("update-modal").classList.remove("hidden");
+    }
+    return;
+  }
+  activeUpdate = { info, downloading: false };
   try {
-    await initializeUpdateModal(info);
+    await initializeUpdateModal(activeUpdate);
   } catch (error) {
     activeUpdate = null;
     throw error;
   }
 }
 
-async function initializeUpdateModal(info) {
+async function initializeUpdateModal(update) {
+  const { info } = update;
   const modal = document.getElementById("update-modal");
   const newVer = document.getElementById("new-version-number");
   const curVer = document.getElementById("current-version-number");
@@ -486,7 +495,7 @@ async function initializeUpdateModal(info) {
   confirmBtn.disabled = false;
   confirmBtn.textContent = "立即更新";
 
-  let cancelProgress = null;
+  let backgroundNotified = false;
 
   // 清理函数
   const cleanup = () => {
@@ -510,10 +519,6 @@ async function initializeUpdateModal(info) {
     }
     mirrorOptionsList.classList.add("hidden");
 
-    if (cancelProgress) {
-      cancelProgress();
-      cancelProgress = null;
-    }
     modal.classList.add("hidden");
     activeUpdate = null;
   };
@@ -529,6 +534,7 @@ async function initializeUpdateModal(info) {
 
   // 确认更新
   confirmBtn.onclick = async () => {
+    if (update.downloading || modal.classList.contains("hidden")) return;
     let mirror = mirrorSelectValue.value;
     if (mirror === "custom") {
       mirror = customInput.value.trim();
@@ -539,33 +545,43 @@ async function initializeUpdateModal(info) {
     }
 
     // 切换到进度条模式
+    update.downloading = true;
+    backgroundNotified = false;
+    confirmBtn.disabled = true;
     modalFooter.classList.add("hidden");
     progressContainer.classList.remove("hidden");
     progressFill.style.width = "0%";
     progressText.textContent = "0%";
 
-    // 监听进度
-    if (cancelProgress) cancelProgress();
-    cancelProgress = EventsOn("update_progress", (percent) => {
-      progressFill.style.width = percent + "%";
-      progressText.textContent = percent + "%";
-    });
-
-    await performUpdate(mirror);
-
-    // 恢复状态 (如果失败)
-    modalFooter.classList.remove("hidden");
-    progressContainer.classList.add("hidden");
-
-    if (cancelProgress) {
-      cancelProgress();
-      cancelProgress = null;
+    let cancelProgress;
+    try {
+      cancelProgress = EventsOn("update_progress", (percent) => {
+        progressFill.style.width = percent + "%";
+        progressText.textContent = percent + "%";
+      });
+      await performUpdate(mirror);
+    } finally {
+      update.downloading = false;
+      cancelProgress?.();
+      confirmBtn.disabled = false;
+      modalFooter.classList.remove("hidden");
+      progressContainer.classList.add("hidden");
+      if (modal.classList.contains("hidden")) cleanup();
     }
   };
 
   // 关闭弹窗
   cancelBtn.onclick = cleanup;
-  closeBtn.onclick = cleanup;
+  closeBtn.onclick = () => {
+    if (!update.downloading) return cleanup();
+    // 隐藏时保留任务和进度监听，下载结束后再清理。
+    closeDropdown();
+    modal.classList.add("hidden");
+    if (!backgroundNotified) {
+      backgroundNotified = true;
+      showInfo("更新后台下载中");
+    }
+  };
 
   modal.classList.remove("hidden");
   modal.querySelector(".modal-body").scrollTop = 0;
@@ -608,7 +624,12 @@ export async function performUpdate(mirrorUrl) {
   }
 
   // 调用后端 DoUpdate，传入镜像地址
-  const result = await DoUpdate(mirrorUrl || "");
+  let result;
+  try {
+    result = await DoUpdate(mirrorUrl || "");
+  } catch (error) {
+    result = `更新请求失败，${error?.message || error}`;
+  }
 
   if (result === "success") {
     // 清除忽略版本设置，以便下次更新提醒

@@ -53,12 +53,16 @@ class Element extends EventTarget {
   querySelector(selector) { return this.querySelectorAll(selector)[0]; }
 }
 
-function fixture(t, { beforeCheck, beforeMirrors } = {}) {
+function fixture(t, { beforeCheck, beforeMirrors, download, restart } = {}) {
   const nodes = Object.fromEntries([...html.matchAll(/id="([\w-]+)"/g)].map(([, id]) => [id, new Element()]));
   for (const id of ["about-page-content", "about-check-update-btn", "about-update-status", "about-current-version"]) {
     nodes[id] = new Element();
   }
   nodes["about-check-update-btn"].append(new Element("span"));
+  nodes["toast-container"] = new Element();
+  globalThis.DocumentFragment = class {};
+  t.after(() => { delete globalThis.DocumentFragment; });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   nodes["update-modal"].classList.add("hidden");
   const body = new Element();
   body.className = "modal-body";
@@ -86,13 +90,15 @@ function fixture(t, { beforeCheck, beforeMirrors } = {}) {
   configureUpdates({
     CheckUpdate,
     getConfig: () => ({}),
+    saveConfig: () => {},
+    RestartApplication: restart,
     GetMirrorsInitial: async () => {
       await beforeMirrors?.();
       return urls.map((url) => ({ url, latency: 0 }));
     },
     EventsOn: (name, fn) => { listeners.set(name, fn); return () => listeners.delete(name); },
     TestMirrorsLatency: (warmup) => { probes.push(warmup); emit(urls[6], 120); },
-    DoUpdate: async (url) => { downloads.push(url); return "模拟下载失败"; },
+    DoUpdate: async (url) => { downloads.push(url); return download ? download() : "模拟下载失败"; },
   });
   return { nodes, info, CheckUpdate, emit, probes, downloads, listeners };
 }
@@ -215,4 +221,83 @@ test("startup, About and settings share one check and one dialog until closed", 
   assert.equal(body.scrollTop, 0);
   assert.equal(notes.scrollTop, 0);
   nodes["cancel-update-btn"].onclick();
+});
+
+test("closing before downloading or after failure never announces a background download", async (t) => {
+  const { nodes, downloads } = fixture(t);
+  for (const id of ["cancel-update-btn", "close-update-modal-btn"]) {
+    await manualCheckUpdate();
+    nodes[id].onclick();
+  }
+  assert.equal(downloads.length, 0);
+  await manualCheckUpdate();
+  await nodes["confirm-update-btn"].onclick();
+  assert.equal(nodes["message-modal-title"].textContent, "更新失败");
+  nodes["close-update-modal-btn"].onclick();
+  assert.equal(nodes["toast-container"].children.length, 0);
+});
+
+test("hiding and restoring an active update preserves progress and notifies exactly once", async (t) => {
+  const task = Promise.withResolvers();
+  let restarts = 0;
+  const { nodes, CheckUpdate, downloads, listeners, probes } = fixture(t, {
+    download: () => task.promise,
+    restart: () => { restarts++; },
+  });
+  await renderAboutPage({ CheckUpdate, showUpdateModal });
+  const open = async () => {
+    nodes["about-check-update-btn"].dispatchEvent(new Event("click"));
+    await setImmediate();
+  };
+  await open();
+  const confirm = nodes["confirm-update-btn"];
+  const close = nodes["close-update-modal-btn"];
+  const modal = nodes["update-modal"];
+  const notices = nodes["toast-container"].children;
+  const pending = confirm.onclick();
+  assert.equal(modal.classList.contains("hidden"), false);
+  assert.equal(notices.length, 0);
+  close.onclick();
+  assert.equal(modal.classList.contains("hidden"), true);
+  assert.equal(notices.length, 1);
+  assert.ok(notices[0].classList.contains("info-notification"));
+  assert.match(notices[0].innerHTML, /class="toast-message">更新后台下载中<\/div>/);
+  listeners.get("update_progress")(64);
+  await open();
+  assert.equal(modal.classList.contains("hidden"), false);
+  assert.equal(nodes["update-progress-text"].textContent, "64%");
+  assert.equal(confirm.disabled, true);
+  await confirm.onclick();
+  close.onclick();
+  assert.equal(notices.length, 1);
+  assert.equal(downloads.length, 1);
+  assert.deepEqual(probes, [true]);
+  task.resolve("success");
+  await pending;
+  assert.equal(listeners.size, 0);
+  assert.equal(modal.classList.contains("hidden"), true);
+  assert.equal(nodes["message-modal-title"].textContent, "更新成功");
+  assert.equal(restarts, 0);
+  nodes["message-modal-confirm-btn"].onclick();
+  assert.equal(restarts, 1);
+});
+
+test("background failures and rejected calls release the task and allow retry", async (t) => {
+  let task;
+  const { nodes, downloads, listeners } = fixture(t, { download: () => task.promise });
+  for (const outcome of ["resolve", "reject"]) {
+    task = Promise.withResolvers();
+    await manualCheckUpdate();
+    const pending = nodes["confirm-update-btn"].onclick();
+    nodes["close-update-modal-btn"].onclick();
+    task[outcome]("模拟网络异常");
+    await pending;
+    assert.equal(nodes["message-modal-title"].textContent, "更新失败");
+    assert.match(nodes["message-modal-content"].textContent, /模拟网络异常/);
+    assert.equal(nodes["check-update-btn"].disabled, false);
+    assert.equal(listeners.size, 0);
+    nodes["message-modal-confirm-btn"].onclick();
+  }
+  assert.equal(downloads.length, 2);
+  assert.equal(nodes["toast-container"].children.length, 2);
 });
