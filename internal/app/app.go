@@ -80,6 +80,8 @@ type App struct {
 	exitInProgress         bool
 	rootDir                string
 	coverTransport         http.RoundTripper
+	updateTransport        http.RoundTripper
+	pendingUpdate          updatePackage // mu 保护，下载地址与官方摘要必须一起读取
 	goroutinePool          *ants.Pool
 	conflictCheckMu        sync.Mutex
 	modelStatsScanMu       sync.Mutex

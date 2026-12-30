@@ -53,6 +53,17 @@
   color: var(--text-tertiary);
 }
 
+.update-source-info {
+  color: var(--text-secondary);
+  font-size: 0.85em;
+  line-height: 1.5;
+}
+
+.update-source-info.unverified {
+  padding-left: 10px;
+  border-left: 3px solid var(--warning);
+}
+
 .update-notes-header {
   display: flex;
   align-items: center;

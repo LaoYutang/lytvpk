@@ -6,6 +6,8 @@ let GetMirrorsInitial;
 let TestMirrorsLatency;
 let DoUpdate;
 let RestartApplication;
+let pendingCheck = null;
+let activeUpdate = null;
 
 export function configureUpdates(deps) {
   ({ getConfig, saveConfig, EventsOn, CheckUpdate, GetMirrorsInitial, TestMirrorsLatency, DoUpdate, RestartApplication } = deps);
@@ -153,9 +155,18 @@ function setReleaseNotesView(container, buttons, rawNote, view) {
   renderReleaseNotes(container, rawNote, view);
 }
 
+// 启动、关于页和设置页共享检查。弹窗关闭前保留对应版本，避免覆盖后端待下载的包。
+export function getUpdateInfo(check = CheckUpdate) {
+  if (activeUpdate) return Promise.resolve(activeUpdate);
+  if (!pendingCheck) {
+    pendingCheck = Promise.resolve(check()).finally(() => { pendingCheck = null; });
+  }
+  return pendingCheck;
+}
+
 export async function checkAndInstallUpdate() {
   try {
-    const info = await CheckUpdate();
+    const info = await getUpdateInfo();
 
     // 更新关于页面的版本显示
     const verDisplay = document.getElementById("current-version-display");
@@ -175,13 +186,20 @@ export async function checkAndInstallUpdate() {
         console.log("已忽略版本:", info.latest_ver);
         return;
       }
-      showUpdateModal(info);
+      await showUpdateModal(info);
     } else {
       console.log("当前已是最新版本");
     }
   } catch (e) {
     console.error(e);
   }
+}
+
+export function formatNoUpdateMessage(info) {
+  const source = info.metadata_source === "mirror"
+    ? "（镜像查询）"
+    : info.metadata_source === "web" ? "（网页查询）" : "";
+  return `当前已是最新版本 v${info.current_ver || info.latest_ver}${source}`;
 }
 
 // 手动检查更新 (按钮触发)
@@ -198,7 +216,7 @@ export async function manualCheckUpdate() {
   msgDiv.className = "update-msg hidden"; // reset classes
 
   try {
-    const info = await CheckUpdate();
+    const info = await getUpdateInfo();
 
     if (verDisplay) {
       verDisplay.textContent = `v${info.current_ver}`;
@@ -209,13 +227,15 @@ export async function manualCheckUpdate() {
       msgDiv.classList.add("error");
       msgDiv.classList.remove("hidden");
     } else if (info.has_update) {
-      msgDiv.innerHTML = `发现新版本: <strong>v${info.latest_ver}</strong>`;
+      const version = document.createElement("strong");
+      version.textContent = `v${info.latest_ver}`;
+      msgDiv.replaceChildren("发现新版本 ", version);
       msgDiv.classList.add("success");
       msgDiv.classList.remove("hidden");
 
-      showUpdateModal(info);
+      await showUpdateModal(info);
     } else {
-      msgDiv.textContent = `当前已是最新版本 (v${info.latest_ver})`;
+      msgDiv.textContent = formatNoUpdateMessage(info);
       msgDiv.classList.add("success");
       msgDiv.classList.remove("hidden");
     }
@@ -231,6 +251,17 @@ export async function manualCheckUpdate() {
 
 // 显示更新弹窗
 export async function showUpdateModal(info) {
+  if (activeUpdate) return;
+  activeUpdate = info;
+  try {
+    await initializeUpdateModal(info);
+  } catch (error) {
+    activeUpdate = null;
+    throw error;
+  }
+}
+
+async function initializeUpdateModal(info) {
   const modal = document.getElementById("update-modal");
   const newVer = document.getElementById("new-version-number");
   const curVer = document.getElementById("current-version-number");
@@ -262,6 +293,17 @@ export async function showUpdateModal(info) {
 
   newVer.textContent = info.latest_ver;
   curVer.textContent = info.current_ver;
+  const sourceInfo = document.getElementById("update-source-info");
+  const source = info.metadata_source === "mirror"
+    ? "版本和日志来自第三方镜像。"
+    : info.metadata_source === "web"
+      ? "版本号来自发布页跳转。"
+      : "版本信息来自 GitHub。";
+  sourceInfo.classList.toggle("unverified", !info.has_official_digest);
+  sourceInfo.textContent = source + (info.has_official_digest
+    ? "安装前将按官方 SHA-256 校验更新包。"
+    : "暂无官方 SHA-256，若重试失败将跳过校验。请使用可信下载源。");
+
   const releaseNote = info.release_note || "暂无更新日志";
   setReleaseNotesView(notes, noteViewButtons, releaseNote, "category");
 
@@ -275,22 +317,6 @@ export async function showUpdateModal(info) {
       );
     };
   });
-
-  // Helper to set selected option
-  const setSelected = (value, htmlContent) => {
-    mirrorSelectValue.value = value;
-    // Keep arrow
-    mirrorSelectedDisplay.innerHTML =
-      `<div class="selected-content">${htmlContent}</div>` +
-      '<span class="select-arrow">▼</span>';
-
-    if (value === "custom") {
-      customInput.classList.remove("hidden");
-    } else {
-      customInput.classList.add("hidden");
-    }
-    mirrorOptionsList.classList.add("hidden");
-  };
 
   // Move dropdown to body to avoid overflow/z-index issues
   document.body.appendChild(mirrorOptionsList);
@@ -357,144 +383,75 @@ export async function showUpdateModal(info) {
   let userInteracted = false;
   let currentBestLatency = Infinity;
 
-  // 加载镜像列表
-  try {
-    const mirrors = await GetMirrorsInitial();
-    mirrorOptionsList.innerHTML = "";
+  const setSelected = (url, option) => {
+    mirrorSelectValue.value = url;
+    const content = option.cloneNode(true);
+    content.className = "selected-content";
+    const arrow = document.createElement("span");
+    arrow.className = "select-arrow";
+    arrow.textContent = "▼";
+    mirrorSelectedDisplay.replaceChildren(content, arrow);
+    customInput.classList.toggle("hidden", url !== "custom");
+  };
 
-    let defaultSelected = false;
-
-    if (mirrors && mirrors.length > 0) {
-      mirrors.forEach((item) => {
-        const div = document.createElement("div");
-        div.className = "custom-option";
-
-        let latencyClass = "unknown";
-        let latencyText = "检测中...";
-
-        let displayName = item.url;
-        if (item.url === "") {
-          displayName = "GitHub 直连";
-        }
-
-        const innerHTML = `
-            <span class="mirror-url" title="${item.url || "GitHub 直连"}">${displayName}</span>
-            <span class="latency-tag ${latencyClass}">测试中</span>
-        `;
-
-        div.innerHTML = innerHTML;
-
-        div.onclick = () => {
-          userInteracted = true;
-          // Re-fetch current innerHTML to get updated latency tag
-          const currentTag = div.querySelector(".latency-tag").outerHTML;
-          const currentUrlHtml = `<span class="mirror-url" title="${item.url || "GitHub 直连"}">${displayName}</span>`;
-          setSelected(item.url, currentUrlHtml + currentTag);
-        };
-        mirrorOptionsList.appendChild(div);
-
-        // Auto select the first one (will update later)
-        if (!defaultSelected) {
-          setSelected(item.url, innerHTML);
-          defaultSelected = true;
-        }
-      });
+  const addOption = (url, label, testLatency) => {
+    const option = document.createElement("div");
+    option.className = "custom-option";
+    const name = document.createElement("span");
+    name.className = "mirror-url";
+    name.title = label;
+    name.textContent = label;
+    option.appendChild(name);
+    if (testLatency) {
+      const tag = document.createElement("span");
+      tag.className = "latency-tag unknown";
+      tag.textContent = "测试中";
+      option.appendChild(tag);
     }
-
-    const customOption = document.createElement("div");
-    customOption.className = "custom-option";
-    customOption.innerHTML = `<span class="mirror-url">自定义镜像源...</span>`;
-    customOption.onclick = () => {
+    option.onclick = () => {
       userInteracted = true;
-      setSelected("custom", `<span class="mirror-url">自定义镜像源...</span>`);
+      setSelected(url, option);
+      mirrorOptionsList.classList.add("hidden");
     };
-    mirrorOptionsList.appendChild(customOption);
+    mirrorOptionsList.appendChild(option);
+    return option;
+  };
 
-    // If no mirrors found or default not set, select custom or fallback
-    if (!defaultSelected) {
-      setSelected(
-        "",
-        `<span class="mirror-url">GitHub 直连</span><span class="latency-tag unknown">未知</span>`
-      );
-    }
-
-    // Start async test
-    // 首次检测带预热：第一次请求会触发镜像站回源（缓存未命中），数值明显偏高，故以第二次结果为准
-    TestMirrorsLatency(true);
-
-    // Listen for updates
-    cancelLatencyListener = EventsOn("mirror_latency_result", (result) => {
-      const options = mirrorOptionsList.querySelectorAll(".custom-option");
-      options.forEach((div) => {
-        const urlSpan = div.querySelector(".mirror-url");
-        if (!urlSpan) return;
-
-        let isMatch = false;
-        // Handle Direct connection (empty URL) case
-        if (result.url === "" && urlSpan.title === "GitHub 直连") {
-          isMatch = true;
-        } else if (result.url === urlSpan.title) {
-          isMatch = true;
-        }
-
-        if (isMatch) {
-          const tag = div.querySelector(".latency-tag");
-          if (tag) {
-            let latencyClass = "unknown";
-            let latencyText = "测试中";
-
-            if (result.latency === -1) {
-              latencyClass = "bad";
-              latencyText = "超时";
-            } else if (result.latency < 200) {
-              latencyClass = "good";
-              latencyText = result.latency + "ms";
-            } else if (result.latency < 500) {
-              latencyClass = "medium";
-              latencyText = result.latency + "ms";
-            } else {
-              latencyClass = "bad";
-              latencyText = result.latency + "ms";
-            }
-
-            tag.className = `latency-tag ${latencyClass}`;
-            tag.textContent = latencyText;
-
-            let justAutoSelected = false;
-            // Auto-select lowest latency (if user hasn't interacted)
-            if (
-              !userInteracted &&
-              result.latency !== -1 &&
-              result.latency < currentBestLatency
-            ) {
-              currentBestLatency = result.latency;
-              mirrorSelectValue.value = result.url;
-
-              mirrorSelectedDisplay.innerHTML =
-                `<div class="selected-content">${urlSpan.outerHTML}${tag.outerHTML}</div>` +
-                '<span class="select-arrow">▼</span>';
-
-              customInput.classList.add("hidden");
-              justAutoSelected = true;
-            }
-
-            // If this option is currently selected (and not just auto-selected), update the display too
-            if (!justAutoSelected && mirrorSelectValue.value === result.url) {
-              const displayTag =
-                mirrorSelectedDisplay.querySelector(".latency-tag");
-              if (displayTag) {
-                displayTag.className = `latency-tag ${latencyClass}`;
-                displayTag.textContent = latencyText;
-              }
-            }
-          }
-        }
-      });
-    });
+  let mirrors;
+  try {
+    mirrors = await GetMirrorsInitial();
   } catch (e) {
     console.error("Failed to load mirrors:", e);
-    // Fallback
-    setSelected("", `<span class="mirror-url">GitHub 直连</span>`);
+  }
+
+  // 按后端给出的顺序创建一次。测速只更新标签和当前选择。
+  mirrorOptionsList.replaceChildren();
+  const options = new Map();
+  for (const { url } of mirrors || []) {
+    options.set(url, addOption(url, url || "GitHub 直连", true));
+  }
+  setSelected("", options.get("") || addOption("", "GitHub 直连", false));
+  addOption("custom", "自定义镜像源...", false);
+
+  if (options.size) {
+    cancelLatencyListener = EventsOn("mirror_latency_result", ({ url, latency }) => {
+      const option = options.get(url);
+      if (!option) return;
+
+      const tag = option.querySelector(".latency-tag");
+      const status = latency < 0 || latency >= 500
+        ? "bad"
+        : latency < 200 ? "good" : "medium";
+      tag.className = `latency-tag ${status}`;
+      tag.textContent = latency < 0 ? "超时" : `${latency}ms`;
+
+      const fastest = !userInteracted && latency >= 0 && latency < currentBestLatency;
+      if (fastest) currentBestLatency = latency;
+      if (fastest || mirrorSelectValue.value === url) setSelected(url, option);
+    });
+
+    // 先监听再测速，首次预热以减少回源耗时的影响。
+    TestMirrorsLatency(true);
   }
 
   // Refresh Handler
@@ -558,6 +515,7 @@ export async function showUpdateModal(info) {
       cancelProgress = null;
     }
     modal.classList.add("hidden");
+    activeUpdate = null;
   };
 
   // 不再提醒
@@ -610,6 +568,8 @@ export async function showUpdateModal(info) {
   closeBtn.onclick = cleanup;
 
   modal.classList.remove("hidden");
+  modal.querySelector(".modal-body").scrollTop = 0;
+  notes.scrollTop = 0;
 }
 
 // 显示通用消息弹窗

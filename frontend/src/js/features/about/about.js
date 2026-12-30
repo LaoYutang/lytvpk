@@ -1,4 +1,5 @@
 import logoUrl from "../../../assets/images/logo.png";
+import { formatNoUpdateMessage, getUpdateInfo } from "../update/updates.js";
 
 const ABOUT_LINKS = {
   repo: "https://github.com/LaoYutang/lytvpk",
@@ -128,7 +129,7 @@ async function checkAboutUpdate({ CheckUpdate, showUpdateModal } = {}) {
   status.textContent = "";
 
   try {
-    const info = await CheckUpdate();
+    const info = await getUpdateInfo(CheckUpdate);
     if (versionEl && info.current_ver) {
       versionEl.textContent = `v${info.current_ver}`;
     }
@@ -140,10 +141,10 @@ async function checkAboutUpdate({ CheckUpdate, showUpdateModal } = {}) {
       status.textContent = `发现新版本 v${info.latest_ver}`;
       status.classList.add("success");
       if (typeof showUpdateModal === "function") {
-        showUpdateModal(info);
+        await showUpdateModal(info);
       }
     } else {
-      status.textContent = `当前已是最新版本 v${info.latest_ver || info.current_ver}`;
+      status.textContent = formatNoUpdateMessage(info);
       status.classList.add("success");
     }
   } catch (error) {
