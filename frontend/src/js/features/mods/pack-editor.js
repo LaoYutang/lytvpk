@@ -1,3 +1,4 @@
+import { packFiles, unavailableReason } from "./pack-files.js";
 import { appState } from "../state.js";
 import { formatFileSize } from "../../core/utils.js";
 import { editLabel, rolesFor } from "./categories.js";
@@ -35,10 +36,9 @@ export function packEditor(lib, pack, initial, back) {
       .filter((f) => f.location !== "workshop")
       .map((f) => [f.name, f])
   );
+  const inventory = packFiles(appState.allVpkFiles, lib.packs, draft.id);
   const elsewhere = new Map(
-    lib.packs
-      .filter((p) => p.id !== draft.id)
-      .flatMap((p) => p.parts.map((m) => [m.file, m.kind]))
+    inventory.filter((e) => e.owner).map((e) => [e.file.name, e.owner.kind])
   );
   const groups = [];
   for (const m of draft.parts.filter((x) => x.group)) {
@@ -56,7 +56,7 @@ export function packEditor(lib, pack, initial, back) {
   const types = select("组合包类型", [], "");
   const tabs = row("pack-tabs"),
     bar = row("pack-choices"),
-    nav = row("pack-categories"),
+    filter = select("筛选 MOD 分类", [], ""),
     list = row("pack-scroll"),
     selected = row("pack-scroll");
   const grid = row("pack-grid"),
@@ -67,7 +67,7 @@ export function packEditor(lib, pack, initial, back) {
   const categories = () => [...lib.categories, { id: "none", name: "未分类" }];
   const survivor = () => draft.type === "survivor";
   let tab = pack ? "parts" : "body",
-    cat = "voice",
+    cat = "",
     group = groups[0];
   const items = () =>
     tab === "choice"
@@ -75,17 +75,8 @@ export function packEditor(lib, pack, initial, back) {
       : draft.parts.filter((m) => isBody(m) === (tab === "body"));
   const allParts = () => draft.parts.concat(...groups.map((g) => g.items));
   const title = (f) => f.title || f.name;
-  const single = () => tab === "body" && survivor();
 
   function changeType(id) {
-    if (
-      id === "survivor" &&
-      draft.parts.some((m) => isBody(m) && category(m.file) !== "survivor")
-    ) {
-      types.value = draft.type;
-      tip.textContent = "请先移除不属于「" + survivorLabel + "」的主体文件。";
-      return;
-    }
     if (!id) {
       types.value = draft.type;
       return;
@@ -96,7 +87,7 @@ export function packEditor(lib, pack, initial, back) {
     if (!pack && !allParts().length) {
       for (const f of initial) {
         if (elsewhere.has(f.name) || category(f.name) === "platform") continue;
-        const body = !survivor() || category(f.name) === "survivor";
+        const body = tab === "body" || category(f.name) === "survivor";
         draft.parts.push({
           file: f.name,
           kind: body ? (survivor() ? "model" : "main") : "optional",
@@ -104,7 +95,7 @@ export function packEditor(lib, pack, initial, back) {
         });
       }
     }
-    cat = tab === "body" ? "all" : "voice";
+    cat = "";
     reset();
   }
   function mount() {
@@ -112,6 +103,16 @@ export function packEditor(lib, pack, initial, back) {
       new Option("请选择类型", ""),
       ...lib.packTypes.map((t) => new Option(t.name, t.id))
     );
+    filter.replaceChildren(
+      new Option("全部分类", ""),
+      ...categories().map((c) => new Option(c.name, c.id))
+    );
+    filter.value = cat;
+    filter.onchange = () => {
+      cat = filter.value;
+      list.scrollTop = 0;
+      drawList();
+    };
     types.value = draft.type;
     types.onchange = () => changeType(types.value);
     const addType = button("新增类型", () =>
@@ -142,7 +143,7 @@ export function packEditor(lib, pack, initial, back) {
     dialog.querySelector(".modal-body").scrollTop = 0;
   }
   const all = checkbox("全选当前列表", false, (on) => {
-    for (const f of visible()) mark(f.name, on);
+    for (const { file, reason } of visible()) if (!reason) mark(file.name, on);
     draw();
   });
   const clear = button("清空", () => {
@@ -151,7 +152,7 @@ export function packEditor(lib, pack, initial, back) {
   });
   const available = row(
     "pack-available",
-    query,
+    row("pack-search", query, filter),
     node("label", "pack-all", all, count),
     list
   );
@@ -160,13 +161,14 @@ export function packEditor(lib, pack, initial, back) {
     row("pack-selected-header", selectedTitle, clear),
     selected
   );
-  grid.append(nav, available, basket);
+  grid.append(available, basket);
   query.type = "search";
   query.oninput = () => {
     list.scrollTop = 0;
     drawList();
   };
   function reset() {
+    filter.value = cat;
     query.value = "";
     list.scrollTop = 0;
     selected.scrollTop = 0;
@@ -188,7 +190,7 @@ export function packEditor(lib, pack, initial, back) {
   }
   function changeTab(next) {
     tab = next;
-    cat = single() ? "survivor" : tab === "parts" ? "voice" : "all";
+    cat = "";
     reset();
   }
   function drawGroups() {
@@ -268,16 +270,16 @@ export function packEditor(lib, pack, initial, back) {
       tabs.append(b);
     }
     drawGroups();
-    const ready = !!draft.type && (tab !== "choice" || !!group);
+    const ready = tab !== "choice" || !!group;
     grid.classList.toggle("hidden", !ready);
-    grid.classList.toggle("body-only", single());
+
     tip.textContent = !draft.type
       ? "请选择组合包类型。「" +
         lib.packTypes[0].name +
         "」支持角色轮换，其他类型可独立启停。"
       : tab === "body"
         ? survivor()
-          ? "单人主体按唯一角色子标签参与跨包轮换。整合主体只随整包启用。"
+          ? "可从全部 MOD 中选择主体。其他分类的文件会在保存前提示确认改类，原标签和启用状态保留。"
           : "主体按原分类保留。启停本包不替换其他组合包。"
         : tab === "choice"
           ? (group?.random
@@ -288,95 +290,94 @@ export function packEditor(lib, pack, initial, back) {
     if (!ready) return;
     const used = new Set(allParts().map((m) => m.file));
     const chosen = new Set(items().map((m) => m.file));
-    candidates = Array.from(files.values()).filter((f) => {
-      if (chosen.has(f.name)) return true;
-      if (used.has(f.name)) return false;
-      if (
-        elsewhere.has(f.name) &&
-        !(
-          tab === "parts" &&
-          ["shared", "platform"].includes(elsewhere.get(f.name))
-        )
-      )
-        return false;
-      if (category(f.name) === "platform") return tab === "parts";
-      return !single() || category(f.name) === "survivor";
-    });
-    const y = nav.scrollTop;
-    nav.replaceChildren(hint("MOD 分类"));
-    for (const c of [{ id: "all", name: "全部" }, ...categories()]) {
-      const rows =
-        c.id === "all"
-          ? candidates
-          : candidates.filter((f) => category(f.name) === c.id);
-      const n = rows.filter((f) => chosen.has(f.name)).length;
-      const b = button(c.name, () => {
-        cat = c.id;
-        query.value = "";
-        list.scrollTop = 0;
-        draw();
-      });
-      b.setAttribute("aria-pressed", String(cat === c.id));
-      b.dataset.id = c.id;
-      b.append(text((n ? n + " / " : "") + rows.length));
-      nav.append(b);
-    }
-    nav.scrollTop = y;
+    candidates = inventory
+      .map((entry) => {
+        const file = entry.file;
+        const id =
+          file.location === "workshop" ? "workshop" : category(file.name);
+        return {
+          file,
+          id,
+          reason: unavailableReason(entry, tab, id, used, chosen),
+        };
+      })
+      .sort((a, b) => Number(!!a.reason) - Number(!!b.reason));
     drawList();
     drawBasket();
   }
   function visible() {
     const q = query.value.trim().toLowerCase();
     return candidates.filter(
-      (f) =>
-        (single() || cat === "all" || category(f.name) === cat) &&
-        [f.name, f.title, ...(f.secondaryTags || [])].some((t) =>
-          t?.toLowerCase().includes(q)
-        )
+      ({ file: f, id }) =>
+        (!cat || id === cat) &&
+        (!q ||
+          [f.name, f.title, f.primaryTag, ...(f.secondaryTags || [])].some(
+            (t) => t?.toLowerCase().includes(q)
+          ))
     );
   }
   function drawList() {
     const rows = visible(),
       chosen = new Set(items().map((m) => m.file));
-    const n = rows.filter((f) => chosen.has(f.name)).length;
-    all.checked = !!n && n === rows.length;
-    all.indeterminate = n > 0 && n < rows.length;
-    all.disabled = !rows.length;
+    const available = rows.filter((r) => !r.reason);
+    let n = available.filter((r) => chosen.has(r.file.name)).length;
+    function updateAll() {
+      all.checked = n > 0 && n === available.length;
+      all.indeterminate = n > 0 && n < available.length;
+    }
+    updateAll();
+    all.disabled = !available.length;
     count.textContent =
-      "全选 · " +
-      (single() ? survivorLabel + " · " : "") +
+      "全选可用项 · " +
+      available.length +
+      " 个可选 / 共 " +
       rows.length +
-      " 个文件";
+      " 个 MOD";
     const y = list.scrollTop;
-    list.replaceChildren();
-    for (const f of rows) {
-      const box = checkbox(title(f), chosen.has(f.name), (on) => {
+    const content = document.createDocumentFragment();
+    const labels = new Map(categories().map((c) => [c.id, c.name]));
+    for (const { file: f, reason, id } of rows) {
+      const box = checkbox(title(f), !reason && chosen.has(f.name), (on) => {
         mark(f.name, on);
-        draw();
+        // A single check does not change eligibility in this tab. Keep
+        // the list mounted so large libraries retain scroll and focus.
+        n += on ? 1 : -1;
+        updateAll();
+        if (tab === "choice") drawGroups();
+        else
+          tabs.querySelector('[aria-pressed="true"] span').textContent =
+            items().length;
+        drawBasket();
         if (on) selected.scrollTop = selected.scrollHeight;
       });
+      box.disabled = !!reason;
+      const categoryName = labels.get(id) || "创意工坊";
+      const tag = reason || categoryName;
+      const meta = row(
+        "pack-meta",
+        hint(f.name + " · " + formatFileSize(f.size)),
+        node("span", "pack-label", tag)
+      );
       const label = node(
         "label",
         "pack-file",
         box,
-        row(
-          "pack-info",
-          node("strong", "", title(f)),
-          hint(f.name + " · " + formatFileSize(f.size))
-        )
+        row("pack-info", node("strong", "", title(f)), meta)
       );
-      label.title = title(f) + " · " + f.name;
-      const tag = f.secondaryTags?.[0] || f.primaryTag;
-      if (tag)
-        label.append(
-          node("span", "mod-info-tags", node("span", "tag secondary-tag", tag))
-        );
-      list.append(label);
+      label.title = [
+        title(f),
+        f.name,
+        categoryName,
+        ...(f.secondaryTags || []),
+        reason,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      content.append(label);
     }
     if (!rows.length)
-      list.append(
-        hint("暂无可选文件，请检查分类、搜索词及其他组合包的占用情况。")
-      );
+      content.append(hint("没有匹配的 MOD，请调整分类或搜索词。"));
+    list.replaceChildren(content);
     list.scrollTop = y;
   }
   function drawBasket() {
@@ -507,7 +508,44 @@ export function packEditor(lib, pack, initial, back) {
           group: g.name.trim(),
         });
     }
+    const changes = survivor()
+      ? parts.filter((m) => isBody(m) && category(m.file) !== "survivor")
+      : [];
+    if (changes.length) {
+      const labels = new Map(categories().map((c) => [c.id, c.name]));
+      modal(
+        "确认主体分类",
+        [
+          hint(
+            "以下 " +
+              changes.length +
+              " 个主体需要归入「" +
+              survivorLabel +
+              "」。仅更新分类，保留原标签和启用状态。"
+          ),
+          ...changes.map((m) =>
+            row(
+              "library-item",
+              node("strong", "", files.get(m.file)?.title || m.file),
+              hint(labels.get(category(m.file)) + " → " + survivorLabel)
+            )
+          ),
+        ],
+        [
+          button("返回编辑", mount),
+          button("确认改类并保存", () => commit(parts, changes), "primary"),
+        ]
+      );
+      return;
+    }
+    await commit(parts, changes);
+  }
+  async function commit(parts, changes) {
     await persist(lib, (d) => {
+      for (const m of changes) {
+        d.classes[m.file] = "survivor";
+        delete d.roles[m.file];
+      }
       const result = { ...draft, parts };
       if (pack) d.packs[d.packs.findIndex((p) => p.id === pack.id)] = result;
       else d.packs.push(result);
@@ -538,7 +576,6 @@ export function packEditor(lib, pack, initial, back) {
     for (const f of initial)
       if (!elsewhere.has(f.name) && !allParts().some((m) => m.file === f.name))
         mark(f.name, true);
-    cat = category(initial[0].name);
   }
   mount();
 }

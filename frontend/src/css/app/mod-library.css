@@ -17,15 +17,24 @@
   flex: 1 1 11rem;
   min-width: 10rem;
 }
-#category-filter {
-  width: 8.5rem;
-  min-width: 0;
-  border-radius: 0.55rem;
+#category-filter-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.library-dialog .filter-select,
-#category-filter {
-  appearance: auto;
-  padding-inline: 0.65rem;
+#category-filter-group .select-menu {
+  max-height: min(19rem, 48vh);
+  min-width: max(100%, 9rem);
+  max-width: min(22rem, 40vw);
+  width: max-content;
+}
+#category-filter-group .select-option {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  padding-block: 0.35rem;
+}
+.filter-layout-classic #category-filter-group {
+  width: 12rem;
 }
 .mod-management-page .directory-dropdown-container {
   min-width: 0;
@@ -54,7 +63,7 @@
 }
 .mod-management-page
   .filter-row-filters:not(.filter-layout-classic)
-  :is(.select-trigger, .multi-select-trigger, #category-filter) {
+  :is(.select-trigger, .multi-select-trigger) {
   width: 100%;
   min-width: 0;
 }
@@ -201,6 +210,62 @@ html.dark-mode .category-chip:not([data-id="none"]) {
 .library-dialog .filter-select {
   width: auto;
   max-width: 100%;
+  appearance: auto;
+  background-image: none;
+}
+@supports (appearance: base-select) {
+  .library-dialog .filter-select,
+  .library-dialog .filter-select::picker(select) {
+    appearance: base-select;
+  }
+  .library-dialog .filter-select {
+    align-items: center;
+    gap: 0.55rem;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .library-dialog .filter-select::picker-icon {
+    content: "";
+    width: 0.45rem;
+    height: 0.45rem;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: translateY(-20%) rotate(45deg);
+    opacity: 0.7;
+    flex: none;
+  }
+  .library-dialog .filter-select::picker(select) {
+    padding: 0.35rem;
+    border: 1px solid var(--border-light);
+    border-radius: 0.85rem;
+    background: var(--bg-app);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-lg);
+    margin-block: 0.3rem;
+    max-height: min(18rem, 48vh);
+    overflow-y: auto;
+    max-width: 32rem;
+  }
+  .library-dialog .filter-select option {
+    padding: 0.35rem 0.55rem;
+    min-height: 2rem;
+    border-radius: 0.55rem;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+  .library-dialog .filter-select option:hover {
+    background: var(--bg-hover);
+  }
+  .library-dialog .filter-select option:checked {
+    background: var(--primary-50);
+    color: var(--primary-light);
+    font-weight: 600;
+  }
+  .library-dialog .filter-select option::checkmark {
+    order: 1;
+    margin-left: auto;
+  }
 }
 .library-input {
   width: 100%;

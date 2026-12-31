@@ -1,5 +1,6 @@
 import { appState } from "../state.js";
-import { performSearch } from "../file-list/filters.js";
+import { closeFilterMenus, performSearch } from "../file-list/filters.js";
+import { createSettingsDropdown } from "../settings/settings-dropdown.js";
 import {
   button,
   close,
@@ -46,24 +47,41 @@ export function rolesFor(file, id) {
     file.secondaryTags?.some((t) => t.toLowerCase() === role.toLowerCase())
   );
 }
+let filter, filterCategories;
 export function syncCategoryFilter() {
-  const picker = document.getElementById("category-filter");
-  const list = appState.modLibrary?.categories || [];
-  picker.replaceChildren(
-    new Option("全部", ""),
-    ...[...list, none].map((c) => new Option(c.name, c.id))
-  );
-  picker.value = appState.categoryFilter;
+  const list = appState.modLibrary?.categories;
+  if (!filter || filterCategories !== list) {
+    filter?.close();
+    filterCategories = list;
+    const label = document.getElementById("category-filter-label");
+    const entries = [{ id: "", name: "全部" }, ...(list || []), none];
+    filter = createSettingsDropdown({
+      id: "category-filter",
+      label,
+      values: entries.map((c) => c.id),
+      format: (id) => entries.find((c) => c.id === id)?.name || "全部",
+      isAvailable: () => true,
+      onSelect: (id) => {
+        appState.categoryFilter = id;
+        appState.selectedFiles.clear();
+        performSearch();
+      },
+    });
+    filter.dropdown.classList.remove("settings-dropdown");
+    filter.trigger.addEventListener(
+      "click",
+      () => closeFilterMenus(filter.dropdown.querySelector(".select-menu")),
+      true
+    );
+    label.parentElement.replaceChildren(label, filter.dropdown);
+  }
+  filter.setValue(appState.categoryFilter || "");
 }
 export function setupCategories() {
   document.getElementById("manage-categories").onclick = () =>
     openLibrary(manage);
   document.getElementById("batch-classify").onclick = () => classify();
-  document.getElementById("category-filter").onchange = (e) => {
-    appState.categoryFilter = e.target.value;
-    appState.selectedFiles.clear();
-    performSearch();
-  };
+  syncCategoryFilter();
 }
 export function editLabel(lib, back, item = null, field = "categories") {
   const type = field === "categories" ? "分类" : "类型";
