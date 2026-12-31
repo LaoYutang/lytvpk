@@ -53,6 +53,9 @@ func (a *App) GetVPKPreviewImage(filePath string) string {
 func (a *App) ToggleVPKFile(filePath string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if lib, err := a.libraryLocked(); err == nil && lib.choiceActive(filepath.Base(filePath)) {
+		return fmt.Errorf("这是正在使用的必选组成员，请先停用对应组合包")
+	}
 	_, err := a.setVPKEnabledLocked(filePath, nil, func(src, dst string) error {
 		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 			return err

@@ -86,15 +86,15 @@ func TestRotationCrossAndRestore(t *testing.T) {
 	}
 	a, l := rotationFixture(t, paths...)
 	l.Classes = map[string]string{"solo.vpk": "survivor", "base.vpk": "platform", "required.vpk": "survivor", "extra.vpk": "survivor", "shared.vpk": "survivor", "whole.vpk": "survivor"}
-	l.Packs = []ModPack{{"pack-all", "整合包", []ModPart{{"whole.vpk", "whole", false}}}}
+	l.Packs = []ModPack{{"pack-all", "整合包", []ModPart{{"whole.vpk", "whole", false, ""}}, "survivor"}}
 	for i, r := range survivorRoles {
 		name := fmt.Sprintf("[人物+%s]%d.vpk", r, i)
 		l.Classes[name] = "survivor"
-		parts := []ModPart{{name, "model", false}, {"shared.vpk", "shared", false}}
+		parts := []ModPart{{name, "model", false, ""}, {"shared.vpk", "shared", false, ""}}
 		if i == 0 {
-			parts = append(parts, ModPart{"base.vpk", "platform", false}, ModPart{"required.vpk", "required", false}, ModPart{"extra.vpk", "optional", false})
+			parts = append(parts, ModPart{"base.vpk", "platform", false, ""}, ModPart{"required.vpk", "required", false, ""}, ModPart{"extra.vpk", "optional", false, ""})
 		}
-		l.Packs = append(l.Packs, ModPack{fmt.Sprintf("pack-%d", i), r, parts})
+		l.Packs = append(l.Packs, ModPack{fmt.Sprintf("pack-%d", i), r, parts, "survivor"})
 	}
 	last := l.Packs[8]
 	l.Packs = l.Packs[:8]
@@ -135,7 +135,7 @@ func TestRotationCrossAndRestore(t *testing.T) {
 func TestRotationMissingSoloAndWorkshopNames(t *testing.T) {
 	a, l := rotationFixture(t, "a.vpk", "b.vpk", "disabled/pack.vpk", "other.vpk", "disabled/other.vpk", "workshop/a.vpk")
 	l.Classes = map[string]string{"a.vpk": "survivor", "b.vpk": "survivor", "pack.vpk": "survivor", "other.vpk": "voice"}
-	l.Packs = []ModPack{{"pack-1", "整合包", []ModPart{{"pack.vpk", "whole", false}}}}
+	l.Packs = []ModPack{{"pack-1", "整合包", []ModPart{{"pack.vpk", "whole", false, ""}}, "survivor"}}
 	l = rotationSave(t, a, l)
 	if err := a.moveLibraryEntryLocked(filepath.Join(l.Root, "workshop", "a.vpk"), filepath.Join(l.Root, "workshop", "renamed.vpk"), os.Rename); err != nil {
 		t.Fatal(err)

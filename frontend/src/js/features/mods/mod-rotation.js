@@ -13,6 +13,7 @@ import {
   persist,
   runRotation,
   select,
+  toggle,
 } from "./library-ui.js";
 import {
   GetModRotation,
@@ -66,7 +67,11 @@ export function toggleModRotation() {
   openLibrary((lib) => {
     const flags = { ...legacy };
     const auto = new Set(lib.auto);
-    const mode = select("幸存者建模模式", modes, lib.mode);
+    const mode = select(
+      lib.categories.find((c) => c.id === "survivor").name + "模式",
+      modes,
+      lib.mode
+    );
     const explain = hint("");
     mode.onchange = () =>
       (explain.textContent = modes.find((m) => m[0] === mode.value)[2]);
@@ -91,7 +96,7 @@ export function toggleModRotation() {
         line(
           node("strong", "", name),
           hint(field ? "原版" : count + " 个文件"),
-          node("label", "", input, " 启动时"),
+          node("div", "launch-option", "启动时", toggle(input)),
           run
         )
       );

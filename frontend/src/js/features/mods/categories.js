@@ -65,24 +65,26 @@ export function setupCategories() {
     performSearch();
   };
 }
-function create(lib, back) {
-  const name = input("分类名称");
+export function editLabel(lib, back, item = null, field = "categories") {
+  const type = field === "categories" ? "分类" : "类型";
+  const name = input(type + "名称", item?.name);
   const save = button(
-    "创建分类",
+    item ? "保存名称" : "创建" + type,
     async () => {
       const text = name.value.trim();
       const key = (s) => s.normalize("NFKC").toLowerCase();
       if (
         !text ||
-        [...lib.categories, none, { name: "全部" }].some(
-          (c) => key(c.name) === key(text)
+        [...lib[field], none, { name: "全部" }].some(
+          (c) => c !== item && key(c.name) === key(text)
         )
       )
-        throw new Error("请输入不重复的分类名称");
-      const id = "custom-" + crypto.randomUUID();
-      const next = await persist(lib, (d) =>
-        d.categories.push({ id, name: text })
-      );
+        throw new Error("请输入不重复的" + type + "名称");
+      const id = item?.id ?? "custom-" + crypto.randomUUID();
+      const next = await persist(lib, (d) => {
+        if (item) d[field].find((c) => c.id === id).name = text;
+        else d[field].push({ id, name: text });
+      });
       back(next, id);
     },
     "primary"
@@ -94,15 +96,24 @@ function create(lib, back) {
     }
   };
   modal(
-    "新增分类",
-    [name, hint("自定义分类独立轮换，无需角色标签。启动轮换默认关闭。")],
+    (item ? "重命名" : "新增") + type,
+    [
+      name,
+      hint(
+        item
+          ? "仅修改名称，保留文件关联和轮换规则。"
+          : field === "categories"
+            ? "自定义分类独立轮换，启动轮换默认关闭。"
+            : "该类型可独立启停组合包，不参与幸存者轮换。"
+      ),
+    ],
     [button("取消", () => back(lib)), save]
   );
   name.focus();
+  name.select();
 }
 function manage(lib) {
-  const custom = lib.categories.filter((c) => c.id.startsWith("custom-"));
-  const rows = custom.map((c) => {
+  const rows = lib.categories.map((c) => {
     const count = Object.values(lib.classes).filter((id) => id === c.id).length;
     const remove = () =>
       modal(
@@ -137,25 +148,19 @@ function manage(lib) {
     return line(
       node("strong", "", c.name),
       hint(count + " 个 MOD"),
-      button("删除", remove, "danger")
+      button("重命名", () => editLabel(lib, manage, c)),
+      ...(c.id.startsWith("custom-") ? [button("删除", remove, "danger")] : [])
     );
   });
   modal(
     "分类管理",
     [
-      node("strong", "", "自定义分类"),
-      ...(rows.length ? rows : [hint("还没有自定义分类。")]),
-      hint(
-        "内置分类 · " +
-          lib.categories
-            .slice(0, 5)
-            .map((c) => c.name)
-            .join("、")
-      ),
+      hint("内置分类可重命名，自定义分类还可删除。"),
+      ...rows,
       hint("分类只保存在当前目录的管理器配置中，不会修改文件名或标签。"),
     ],
     [
-      button("新增分类", () => create(lib, manage), "primary"),
+      button("新增分类", () => editLabel(lib, manage), "primary"),
       button("完成", close),
     ]
   );
@@ -214,8 +219,8 @@ export function classify(files = selectedLocal()) {
         grid.append(b);
       }
       grid.append(
-        button("＋ 新增分类", () =>
-          create(state, (next, id) => show(next, id || choice))
+        button("新增分类", () =>
+          editLabel(state, (next, id) => show(next, id || choice))
         )
       );
       choose(choice);

@@ -20,6 +20,7 @@ type rotationPlan struct {
 	enabled     map[string]bool
 	notes       []string
 	changedPack bool
+	manual      bool
 }
 
 func newRotationPlan(lib *ModLibrary, files map[string]VPKFile) *rotationPlan {
@@ -55,7 +56,9 @@ func (l *ModLibrary) rotationCategory(f VPKFile) string {
 
 func (p *rotationPlan) groupKeys(name, cat string) []string {
 	f := p.files[name]
-	if p.lib.rotationCategory(f) != cat || p.members[name] != "" {
+	_, held := p.backupFor(name)
+	kind := p.members[name]
+	if p.lib.rotationCategory(f) != cat || held || kind == "standalone" || (kind != "" && (cat == "survivor" || kind == "choice" || kind == "random")) {
 		return nil
 	}
 	if cat == "character" || cat == "weapon" {
@@ -127,7 +130,13 @@ func (p *rotationPlan) rotateGroups(cat, label string) {
 }
 
 func (p *rotationPlan) packAvailable(pack ModPack, cross bool) bool {
+	if pack.Type != "survivor" {
+		return false
+	}
 	for _, m := range pack.Parts {
+		if m.isChoice() || p.lib.Classes[m.File] != "survivor" {
+			continue
+		}
 		if cross && (m.Kind == "model" || m.Kind == "whole") {
 			continue // Cross-pack mode checks each candidate body separately.
 		}
@@ -138,15 +147,24 @@ func (p *rotationPlan) packAvailable(pack ModPack, cross bool) bool {
 			return false
 		}
 	}
-	return true
+	_, err := p.pickChoices(pack, false)
+	return err == nil
 }
 
 // An empty ID restores the original solo set. A whole pack selects every
 // body. Cross-pack selection includes only the chosen body and its companions.
 func (p *rotationPlan) switchPacks(id string, selected map[string]string) error {
 	l := p.lib
-	if l.Active == "" && id == "" {
+	if l.Active == "" && id == "" && len(l.Backups["survivor"]) == 0 {
 		return nil
+	}
+	if p.manual {
+		p.restorePack("survivor")
+		if l.Active == "" && id == "" {
+			p.changedPack = true
+			p.notes = append(p.notes, "已恢复原配套组件状态")
+			return nil
+		}
 	}
 	if l.Active == "" {
 		l.Previous = nil
@@ -170,20 +188,32 @@ func (p *rotationPlan) switchPacks(id string, selected map[string]string) error 
 	} else {
 		for _, pack := range l.Packs {
 			body, picked := selected[pack.ID]
-			if pack.ID != id && !picked {
+			if pack.Type != "survivor" || (pack.ID != id && !picked) {
 				continue
 			}
+			choices, err := p.pickChoices(pack, true)
+			if err != nil {
+				return err
+			}
 			for _, m := range pack.Parts {
-				if m.Kind == "platform" || m.Kind == "optional" && !m.Use {
+				if m.Kind == "platform" || (!p.manual && l.Classes[m.File] != "survivor") || m.Kind == "optional" && !m.Use {
 					continue
 				}
 				if picked && (m.Kind == "model" || m.Kind == "whole") && m.File != body {
 					continue
 				}
+				enable := !m.isChoice() || choices[m.Group] == m.File
 				if _, ok := p.files[m.File]; !ok {
+					if !enable {
+						continue
+					}
 					return fmt.Errorf("组合包 %s 缺少文件: %s", pack.Name, m.File)
 				}
-				next[m.File] = true
+				if l.Classes[m.File] != "survivor" || p.members[m.File] == "standalone" {
+					p.setCompanion("survivor", m.File, enable)
+				} else {
+					next[m.File] = enable
+				}
 			}
 			if !picked {
 				p.notes = append(p.notes, "已启用组合包 · "+pack.Name)
@@ -194,7 +224,7 @@ func (p *rotationPlan) switchPacks(id string, selected map[string]string) error 
 		}
 	}
 	for name := range p.files {
-		if l.Classes[name] == "survivor" {
+		if l.Classes[name] == "survivor" && p.members[name] != "standalone" {
 			p.enabled[name] = next[name]
 		}
 	}
@@ -339,7 +369,7 @@ func (p *rotationPlan) rotate(cat, mode string) error {
 
 func (p *rotationPlan) hasSurvivor() bool {
 	for name, on := range p.enabled {
-		if on && p.lib.Classes[name] == "survivor" {
+		if on && p.lib.Classes[name] == "survivor" && p.members[name] != "standalone" {
 			return true
 		}
 	}

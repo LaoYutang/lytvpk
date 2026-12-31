@@ -27,8 +27,6 @@ export function selectAll() {
   checkboxes.forEach((checkbox) => {
     checkbox.checked = true;
     const path = checkbox.closest(".file-item, .file-card")?.dataset.path;
-    const group = checkbox.closest(".mod-pack-group");
-    if (group) group.open = true;
     if (path) toggleFileSelection(path, true);
   });
 }

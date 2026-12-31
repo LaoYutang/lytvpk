@@ -49,7 +49,12 @@ export function button(label, action, style = "outline") {
   });
   return b;
 }
-export function modal(title, items, actions = [button("完成", close)]) {
+export function modal(
+  title,
+  items,
+  actions = [button("完成", close)],
+  extraClass = ""
+) {
   if (!dialog) {
     dialog = node("dialog", "library-dialog");
     document.body.append(dialog);
@@ -59,19 +64,30 @@ export function modal(title, items, actions = [button("完成", close)]) {
       if (e.target === dialog) close();
     });
   }
-  const h = node("h2", "", title);
+  dialog.className = "library-dialog modal-content " + extraClass;
+  const h = node("h3", "", title);
   h.id = "library-title";
   const alert = node("div", "library-error");
   alert.setAttribute("role", "alert");
-  const exit = button("×", close);
+  const exit = button("", close);
+  exit.className = "close-btn";
   exit.setAttribute("aria-label", "关闭");
   dialog.replaceChildren(
-    node("header", "", h, exit),
-    node("section", "", ...items),
+    node("header", "modal-header", h, exit),
+    node("section", "modal-body", ...items),
     alert,
-    node("footer", "", ...actions)
+    node("footer", "modal-footer", ...actions)
   );
   if (!dialog.open) dialog.showModal();
+  return dialog;
+}
+export function toggle(input) {
+  return node(
+    "label",
+    "rotation-switch",
+    input,
+    node("span", "rotation-slider round")
+  );
 }
 export function library() {
   if (!appState.modLibrary?.root || appState.isLoading)

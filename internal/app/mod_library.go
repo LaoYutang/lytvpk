@@ -18,21 +18,24 @@ type ModCategory struct {
 }
 
 type ModPart struct {
-	File string `json:"file"`
-	Kind string `json:"kind"`
-	Use  bool   `json:"use"`
+	File  string `json:"file"`
+	Kind  string `json:"kind"`
+	Use   bool   `json:"use"`
+	Group string `json:"group,omitempty"`
 }
 
 type ModPack struct {
 	ID    string    `json:"id"`
 	Name  string    `json:"name"`
 	Parts []ModPart `json:"parts"`
+	Type  string    `json:"type"`
 }
 
 type ModLibrary struct {
 	Root       string            `json:"root"`
 	Revision   int               `json:"revision"`
 	Categories []ModCategory     `json:"categories"`
+	PackTypes  []ModCategory     `json:"packTypes"`
 	Classes    map[string]string `json:"classes"`
 	Roles      map[string]string `json:"roles"`
 	Packs      []ModPack         `json:"packs"`
@@ -40,9 +43,12 @@ type ModLibrary struct {
 	Mode       string            `json:"mode"`
 	Active     string            `json:"active"`
 	Previous   []string          `json:"previous"`
-	Picks      map[string]string `json:"picks"`
+	// Only explicit whole-pack activation may take over other categories.
+	Backups map[string]map[string]bool `json:"backups"`
+	Picks   map[string]string          `json:"picks"`
 }
 
+var basePackTypes = []ModCategory{{"survivor", "幸存者"}, {"map", "地图"}}
 var baseCategories = []ModCategory{
 	{"survivor", "幸存者建模"}, {"voice", "幸存者音效"}, {"infected", "特感建模"}, {"sound", "特感音效"}, {"platform", "动作平台"},
 }
@@ -53,6 +59,8 @@ func (a *App) libraryPath() string {
 
 func (a *App) libraryLocked() (ModLibrary, error) {
 	l := ModLibrary{Root: a.rootDir, Categories: slices.Clone(baseCategories), Classes: map[string]string{}, Roles: map[string]string{}, Packs: []ModPack{}, Auto: []string{}, Mode: "solo"}
+	l.PackTypes = slices.Clone(basePackTypes)
+	l.Backups = map[string]map[string]bool{}
 	if a.rootDir == "" || a.configDir == "" {
 		return l, nil
 	}
@@ -63,6 +71,15 @@ func (a *App) libraryLocked() (ModLibrary, error) {
 		return l, errors.New("分类配置与当前目录不匹配")
 	}
 	l.Root = a.rootDir
+	// Older libraries supported survivor packs only.
+	for i := range l.Packs {
+		if l.Packs[i].Type == "" {
+			l.Packs[i].Type = "survivor"
+		}
+	}
+	if l.Backups == nil {
+		l.Backups = map[string]map[string]bool{}
+	}
 	return l, l.valid()
 }
 
@@ -87,28 +104,43 @@ func (l ModLibrary) members() map[string]string {
 	result := map[string]string{}
 	for _, p := range l.Packs {
 		for _, m := range p.Parts {
-			if m.Kind != "platform" {
+			if m.Kind != "platform" && result[m.File] != "standalone" {
 				result[m.File] = m.Kind
+				if p.Type != "survivor" {
+					result[m.File] = "standalone"
+				}
 			}
 		}
 	}
 	return result
 }
 
+func validateLabels(labels, base []ModCategory) (map[string]bool, error) {
+	if len(labels) < len(base) {
+		return nil, errors.New("不能删除内置项目")
+	}
+	names, ids := map[string]bool{"未分类": true, "全部": true}, map[string]bool{}
+	for i, c := range labels {
+		name := strings.ToLower(strings.TrimSpace(c.Name))
+		if name == "" || names[name] || ids[c.ID] || (i < len(base) && base[i].ID != c.ID) || (i >= len(base) && !strings.HasPrefix(c.ID, "custom-")) {
+			return nil, errors.New("分类或类型名称重复，或标识无效")
+		}
+		names[name], ids[c.ID] = true, true
+	}
+	return ids, nil
+}
+
 func (l ModLibrary) valid() error {
 	if !slices.Contains([]string{"solo", "pack", "mixed", "cross"}, l.Mode) {
 		return errors.New("轮换模式无效")
 	}
-	if len(l.Categories) < len(baseCategories) || !slices.Equal(l.Categories[:len(baseCategories)], baseCategories) {
-		return errors.New("不能更改内置分类")
+	ids, err := validateLabels(l.Categories, baseCategories)
+	if err != nil {
+		return err
 	}
-	names, ids := map[string]bool{"未分类": true, "全部": true}, map[string]bool{}
-	for i, c := range l.Categories {
-		name := strings.ToLower(strings.TrimSpace(c.Name))
-		if name == "" || names[name] || ids[c.ID] || (i >= len(baseCategories) && !strings.HasPrefix(c.ID, "custom-")) {
-			return errors.New("分类名称或标识重复或无效")
-		}
-		names[name], ids[c.ID] = true, true
+	types, err := validateLabels(l.PackTypes, basePackTypes)
+	if err != nil {
+		return err
 	}
 	for _, id := range l.Auto {
 		if !ids[id] {
@@ -123,6 +155,9 @@ func (l ModLibrary) valid() error {
 	kinds := map[string]string{}
 	seen := map[string]bool{}
 	for _, p := range l.Packs {
+		if !types[p.Type] {
+			return errors.New("请选择组合包类型")
+		}
 		if !strings.HasPrefix(p.ID, "pack-") || seen[p.ID] || strings.TrimSpace(p.Name) == "" {
 			return errors.New("组合包标识或名称无效")
 		}
@@ -134,11 +169,14 @@ func (l ModLibrary) valid() error {
 				return fmt.Errorf("%s 中存在重复成员", p.Name)
 			}
 			files[m.File] = true
+			if m.File == "" || (m.Group != "") != m.isChoice() {
+				return fmt.Errorf("%s 的组件或必选组无效", p.Name)
+			}
 			if m.Kind == "platform" && l.Classes[m.File] == "platform" {
 				continue
 			}
-			if l.Classes[m.File] != "survivor" {
-				return errors.New("请将主体和联动组件归入幸存者建模，动作平台仅作引用")
+			if l.Classes[m.File] == "platform" {
+				return errors.New("动作平台仅可作为引用")
 			}
 			if k := kinds[m.File]; k != "" && (k != "shared" || m.Kind != "shared") {
 				return fmt.Errorf("%s 已由其他组合包使用", m.File)
@@ -146,14 +184,36 @@ func (l ModLibrary) valid() error {
 			kinds[m.File] = m.Kind
 			switch m.Kind {
 			case "model", "whole":
+				if p.Type != "survivor" || l.Classes[m.File] != "survivor" {
+					return errors.New("请选择幸存者建模作为主体")
+				}
 				body = true
-			case "required", "optional", "shared":
+			case "main":
+				if p.Type == "survivor" {
+					return errors.New("幸存者包应指定单人或整合主体")
+				}
+				body = true
+			case "required", "optional", "shared", "choice", "random":
 			default:
 				return errors.New("组合包成员类型无效")
 			}
 		}
 		if !body {
 			return fmt.Errorf("%s 缺少主体", p.Name)
+		}
+		for group, items := range p.choiceGroups() {
+			count := 0
+			for _, item := range items {
+				if item.Kind != items[0].Kind {
+					return fmt.Errorf("必选组「%s」的选择方式不一致", group)
+				}
+				if item.Use {
+					count++
+				}
+			}
+			if strings.TrimSpace(group) == "" || len(items) < 2 || (items[0].Kind == "choice" && count != 1) {
+				return fmt.Errorf("必选组「%s」至少需要两个组件，固定选择时必须选中一个", group)
+			}
 		}
 	}
 	return nil
@@ -170,13 +230,19 @@ func (a *App) SaveModLibrary(next ModLibrary) (ModLibrary, error) {
 		return old, errors.New("目录或分类已变化，请刷新后重试")
 	}
 	next.Active, next.Previous, next.Picks = old.Active, old.Previous, old.Picks
+	next.Backups = old.Backups
 	if err := next.valid(); err != nil {
 		return old, err
 	}
-	if old.Active != "" && !slices.EqualFunc(old.Packs, next.Packs, func(p, q ModPack) bool {
-		return p.ID == q.ID && p.Name == q.Name && slices.Equal(p.Parts, q.Parts)
-	}) {
-		return old, errors.New("请先在组合包管理中恢复单人建模，再编辑成员")
+	for _, p := range old.Packs {
+		if old.Backups[p.ID] == nil && !(p.Type == "survivor" && (old.Active != "" || old.Backups["survivor"] != nil)) {
+			continue
+		}
+		if !slices.ContainsFunc(next.Packs, func(q ModPack) bool {
+			return p.ID == q.ID && p.Type == q.Type && slices.Equal(p.Parts, q.Parts)
+		}) {
+			return old, errors.New("请先停用正在使用的组合包，再编辑成员")
+		}
 	}
 	for name, cat := range old.Classes {
 		if old.Active != "" && cat == "survivor" && next.Classes[name] != cat {
@@ -205,7 +271,7 @@ func (a *App) moveLibraryEntryLocked(src, dst string, move func(string, string) 
 		return err
 	}
 	class, ok := lib.Classes[old]
-	if !ok {
+	if !ok && lib.members()[old] == "" {
 		return move(src, dst)
 	}
 	if _, exists := lib.Classes[name]; exists {
@@ -215,7 +281,15 @@ func (a *App) moveLibraryEntryLocked(src, dst string, move func(string, string) 
 		return err
 	}
 	delete(lib.Classes, old)
-	lib.Classes[name] = class
+	if ok {
+		lib.Classes[name] = class
+	}
+	for _, backup := range lib.Backups {
+		if on, found := backup[old]; found {
+			delete(backup, old)
+			backup[name] = on
+		}
+	}
 	if role, ok := lib.Roles[old]; ok {
 		delete(lib.Roles, old)
 		lib.Roles[name] = role

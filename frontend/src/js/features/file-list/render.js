@@ -42,6 +42,10 @@ export function renderFileList() {
     if (statusBar) statusBar.style.display = "flex";
 
     const groups = new Map();
+    const filtered = !!(
+      appState.searchQuery || appState.categoryFilter || appState.selectedPrimaryTag ||
+      appState.selectedSecondaryTags.length || appState.selectedLocations.length
+    );
     for (const file of appState.vpkFiles) {
       const pack = packOf(file);
       const item = createFileItem(file);
@@ -52,8 +56,17 @@ export function renderFileList() {
       if (!groups.has(pack.id)) {
         const group = document.createElement("details");
         group.className = "mod-pack-group";
-        group.open = !!(appState.searchQuery || appState.categoryFilter || appState.selectedPrimaryTag || appState.selectedSecondaryTags.length || appState.selectedLocations.length);
-        const summary = createTextElement("summary", "", pack.name + " · 组合包");
+        const key = appState.modLibrary.root + "/" + pack.id;
+        // Only user actions override the default expansion for filtered results.
+        group.open = appState.packExpansion.get(key) ?? filtered;
+        const type = appState.modLibrary.packTypes.find((t) => t.id === pack.type);
+        const summary = createTextElement("summary", "", pack.name + " · " + type.name);
+        summary.onclick = (event) => {
+          if (event.defaultPrevented) return;
+          event.preventDefault();
+          group.open = !group.open;
+          appState.packExpansion.set(key, group.open);
+        };
         const manage = createTextElement("button", "btn btn-small btn-outline", "管理组合包");
         manage.onclick = (e) => { e.preventDefault(); openPacks(pack.id); };
         summary.append(manage);
@@ -61,9 +74,7 @@ export function renderFileList() {
         groups.set(pack.id, group);
         container.append(group);
       }
-      const group = groups.get(pack.id);
-      if (appState.selectedFiles.has(file.path)) group.open = true;
-      group.append(item);
+      groups.get(pack.id).append(item);
     }
   }
 }

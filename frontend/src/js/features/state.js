@@ -15,6 +15,7 @@ export function setDefaultDirectory(directory) {
 export const appState = {
   allVpkFiles: [],
   modLibrary: null,
+  packExpansion: new Map(),
   categoryFilter: "",
   installedWorkshopIds: new Set(),
   workshopInstallationStatus: "unknown",

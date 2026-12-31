@@ -813,6 +813,7 @@ export namespace app {
 	    file: string;
 	    kind: string;
 	    use: boolean;
+	    group?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ModPart(source);
@@ -823,12 +824,14 @@ export namespace app {
 	        this.file = source["file"];
 	        this.kind = source["kind"];
 	        this.use = source["use"];
+	        this.group = source["group"];
 	    }
 	}
 	export class ModPack {
 	    id: string;
 	    name: string;
 	    parts: ModPart[];
+	    type: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ModPack(source);
@@ -839,6 +842,7 @@ export namespace app {
 	        this.id = source["id"];
 	        this.name = source["name"];
 	        this.parts = this.convertValues(source["parts"], ModPart);
+	        this.type = source["type"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -863,6 +867,7 @@ export namespace app {
 	    root: string;
 	    revision: number;
 	    categories: ModCategory[];
+	    packTypes: ModCategory[];
 	    classes: Record<string, string>;
 	    roles: Record<string, string>;
 	    packs: ModPack[];
@@ -870,6 +875,7 @@ export namespace app {
 	    mode: string;
 	    active: string;
 	    previous: string[];
+	    backups: Record<string, any>;
 	    picks: Record<string, string>;
 	
 	    static createFrom(source: any = {}) {
@@ -881,6 +887,7 @@ export namespace app {
 	        this.root = source["root"];
 	        this.revision = source["revision"];
 	        this.categories = this.convertValues(source["categories"], ModCategory);
+	        this.packTypes = this.convertValues(source["packTypes"], ModCategory);
 	        this.classes = source["classes"];
 	        this.roles = source["roles"];
 	        this.packs = this.convertValues(source["packs"], ModPack);
@@ -888,6 +895,7 @@ export namespace app {
 	        this.mode = source["mode"];
 	        this.active = source["active"];
 	        this.previous = source["previous"];
+	        this.backups = source["backups"];
 	        this.picks = source["picks"];
 	    }
 	

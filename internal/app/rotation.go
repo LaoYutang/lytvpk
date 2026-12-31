@@ -134,13 +134,27 @@ func (a *App) runRotationLocked(req rotationRequest) ([]string, error) {
 		return nil, nil
 	}
 	files := map[string]VPKFile{}
+	manual := (req.category == "survivor" || req.category == "pack") && req.mode == "switch"
+	related := map[string]bool{}
+	for _, pack := range l.Packs {
+		for _, m := range pack.Parts {
+			if (manual && pack.ID == req.pack && m.Kind != "platform") || (!manual && pack.Type == "survivor" && m.isChoice() && slices.Contains(categories, "survivor")) {
+				related[m.File] = true
+			}
+		}
+	}
+	if req.category == "survivor" && manual {
+		for file := range l.Backups["survivor"] {
+			related[file] = true
+		}
+	}
 	var conflict string
 	a.vpkCache.Range(func(_, v any) bool {
 		f := v.(*VPKFileCache).File
 		if f.Location != "root" && f.Location != "disabled" {
 			return true
 		}
-		if !slices.Contains(categories, l.rotationCategory(f)) {
+		if !related[f.Name] && !slices.Contains(categories, l.rotationCategory(f)) {
 			return true
 		}
 		if _, exists := files[f.Name]; exists {
@@ -154,8 +168,11 @@ func (a *App) runRotationLocked(req rotationRequest) ([]string, error) {
 		return nil, fmt.Errorf("启用与禁用目录存在同名文件，请先处理: %s", conflict)
 	}
 	p := newRotationPlan(&l, files)
+	p.manual = manual
 	for _, cat := range categories {
-		if cat == "survivor" && req.mode == "switch" {
+		if cat == "pack" && manual {
+			err = p.toggleStandalone(req.pack)
+		} else if cat == "survivor" && req.mode == "switch" {
 			err = p.switchPacks(req.pack, nil)
 		} else {
 			err = p.rotate(cat, req.mode)
