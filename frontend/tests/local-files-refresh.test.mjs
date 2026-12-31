@@ -22,6 +22,7 @@ async function setup() {
     ScanVPKFiles: async () => { calls.scans++; },
     GetVPKFiles: async () => { calls.snapshots++; return files; },
     GetPrimaryTags: async () => [],
+    GetModLibrary: async () => ({ root, classes: {} }),
     GetSecondaryTags: async () => [],
     SearchVPKFiles: async () => files.filter((file) => file.name.includes(state.searchQuery)),
     showError: (error) => calls.errors.push(error),
@@ -45,7 +46,7 @@ async function setup() {
     "./box-selection.js": ["resetBoxSelection"],
     "../../../../wailsjs/go/app/App": [
       "GetRootDirectory", "SetRootDirectory", "ValidateDirectory", "ScanVPKFiles",
-      "GetVPKFiles", "GetPrimaryTags", "GetSecondaryTags", "SearchVPKFiles",
+      "GetVPKFiles", "GetPrimaryTags", "GetSecondaryTags", "SearchVPKFiles", "GetModLibrary",
     ],
   };
   const moduleURL = `${filtersURL}?test=${generation++}`;

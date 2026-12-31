@@ -13,6 +13,8 @@ import {
 } from "./operations.js";
 import { openSetTagsModal } from "./tags.js";
 import { openBatchSetTagsModal } from "./batch-tags.js";
+import { classify } from "../mods/categories.js";
+import { joinPack, openPacks, packOf } from "../mods/mod-packs.js";
 import { openLoadOrderEditor } from "../modals/load-order-editor.js";
 import {
   enableSelected,
@@ -184,6 +186,12 @@ function buildSingleMenu(menu, file) {
   if (file.workshopId) {
     menu.appendChild(createMenuItem("分享物品", iconSvg("share"), () => shareWorkshopItem(file)));
   }
+  if (file.location !== "workshop") {
+    const pack = packOf(file);
+    menu.appendChild(createMenuItem("设置分类", iconSvg("tag"), () => classify([file])));
+    menu.appendChild(createMenuItem(pack ? "管理组合包" : "加入组合包", iconSvg("package"), () =>
+      pack ? openPacks(pack.id) : joinPack([file])));
+  }
   menu.appendChild(createMenuItem("设置标签", iconSvg("tag"), () => openSetTagsModal(file.path)));
 
   const panelServers = getPanelServers();
@@ -256,6 +264,8 @@ function buildBatchMenu(menu) {
   menu.appendChild(createDivider());
   menu.appendChild(createMenuItem("分享物品", iconSvg("share"), () => shareSelectedWorkshopItems()));
   menu.appendChild(createMenuItem("设置标签", iconSvg("tag"), () => openBatchSetTagsModal()));
+  menu.appendChild(createMenuItem("批量分类", iconSvg("tag"), () => classify()));
+  menu.appendChild(createMenuItem("创建组合包", iconSvg("package"), () => joinPack(undefined, true)));
 
   const panelServers = getPanelServers();
   if (panelServers.length > 0) {

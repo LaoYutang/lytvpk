@@ -271,6 +271,8 @@
                 </svg>
                 <span>更新列表<span id="mod-updates-count"></span></span>
               </button>
+              <button id="manage-categories" class="btn btn-small btn-outline">分类管理</button>
+              <button id="manage-packs" class="btn btn-small btn-outline">组合包</button>
               <button id="reset-filter-btn" class="btn btn-small btn-outline">
                 <span class="icon">↻</span> 重置筛选
               </button>
@@ -320,6 +322,9 @@
             <div class="filter-section" id="location-filter-section">
               <!-- 动态生成位置筛选 -->
             </div>
+            <label class="filter-select-group filter-label">分类
+              <select id="category-filter" class="filter-select" aria-label="分类筛选"><option value="">全部</option></select>
+            </label>
             <div id="tag-filters" class="tag-filters">
               <!-- 动态生成标签筛选按钮 -->
             </div>
@@ -470,6 +475,7 @@
             <div class="column-header name-column">文件名</div>
             <div class="column-header size-column">大小</div>
             <div class="column-header location-column">位置</div>
+            <div class="column-header category-column">分类</div>
             <div class="column-header tags-column">标签</div>
             <div class="column-header actions-column">操作</div>
           </div>
@@ -588,6 +594,7 @@
               </div>
             </div>
 
+            <button id="batch-classify" class="btn btn-small btn-primary">批量分类</button>
             <div class="batch-actions-dropdown-container">
               <button id="batch-more-btn" class="btn btn-small btn-outline">
                 <span class="icon">
@@ -621,6 +628,7 @@
                   </span> 批量取消隐藏
                 </button>
                 <div class="dropdown-divider"></div>
+                <button id="batch-create-pack" class="dropdown-item">创建组合包</button>
                 <button id="batch-set-tags-btn" class="dropdown-item">
                   <span class="btn-icon">
                     <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

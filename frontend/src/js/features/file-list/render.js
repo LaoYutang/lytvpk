@@ -9,6 +9,9 @@ import {
 import { showFileDetail } from "../modals/detail.js";
 import { GetVPKPreviewImage } from "../../../../wailsjs/go/app/App";
 import { getServers } from "../servers/servers.js";
+import { categoryButton, syncCategoryFilter } from "../mods/categories.js";
+import { packOf, openPacks } from "../mods/mod-packs.js";
+import { updateModRotationUI } from "../mods/mod-rotation.js";
 
 function hasPanelServers() {
   return getServers().some((s) => s.panelUrl && s.panelPasswordSet);
@@ -20,6 +23,8 @@ export function renderFileList() {
   const statusBar = document.querySelector(".status-bar");
 
   container.replaceChildren();
+  syncCategoryFilter();
+  updateModRotationUI();
 
   if (appState.displayMode === "card") {
     container.classList.add("file-list-grid");
@@ -36,9 +41,30 @@ export function renderFileList() {
     if (listHeader) listHeader.style.display = "grid";
     if (statusBar) statusBar.style.display = "flex";
 
-    appState.vpkFiles.forEach((file) => {
-      container.appendChild(createFileItem(file));
-    });
+    const groups = new Map();
+    for (const file of appState.vpkFiles) {
+      const pack = packOf(file);
+      const item = createFileItem(file);
+      if (!pack) {
+        container.appendChild(item);
+        continue;
+      }
+      if (!groups.has(pack.id)) {
+        const group = document.createElement("details");
+        group.className = "mod-pack-group";
+        group.open = !!(appState.searchQuery || appState.categoryFilter || appState.selectedPrimaryTag || appState.selectedSecondaryTags.length || appState.selectedLocations.length);
+        const summary = createTextElement("summary", "", pack.name + " · 组合包");
+        const manage = createTextElement("button", "btn btn-small btn-outline", "管理组合包");
+        manage.onclick = (e) => { e.preventDefault(); openPacks(pack.id); };
+        summary.append(manage);
+        group.append(summary);
+        groups.set(pack.id, group);
+        container.append(group);
+      }
+      const group = groups.get(pack.id);
+      if (appState.selectedFiles.has(file.path)) group.open = true;
+      group.append(item);
+    }
   }
 }
 
@@ -182,6 +208,7 @@ export function createFileItem(file) {
     </div>
     <div class="file-size"></div>
     <div class="file-location"></div>
+    <div class="file-category"></div>
     <div class="file-tags"></div>
     <div class="file-actions">
       <button class="btn-small action-btn detail-btn" data-file-path>
@@ -199,6 +226,7 @@ export function createFileItem(file) {
   item.querySelector(".file-filename-text").textContent = file.name;
   item.querySelector(".file-size").textContent = formatFileSize(file.size);
   item.querySelector(".file-location").appendChild(createLocationBadge(file.location));
+  item.querySelector(".file-category")?.append(categoryButton(file));
   appendFileTags(item.querySelector(".file-tags"), file, false);
   bindFileActionData(item, file);
   if (file.hasUpdate) {
@@ -329,6 +357,7 @@ export function createFileCard(file) {
   filename.title = file.name;
   card.querySelector(".location-badge").textContent = getLocationDisplayName(file.location);
   appendFileTags(card.querySelector(".card-badges"), file, true);
+  card.querySelector(".card-actions-left").append(categoryButton(file));
   bindFileActionData(card, file);
   if (hasUpdate) card.querySelector(".update-btn .btn-text").textContent = appState.modUpdates.labels.get(file.path) || "待更新";
 

@@ -1,194 +1,136 @@
-import { showError, showNotification } from "../../core/toast.js";
-import { showLoadingScreen, showMainScreen, updateLoadingMessage } from "../state.js";
+import { appState } from "../state.js";
+import { showError } from "../../core/toast.js";
 import { getConfig, saveConfig } from "../../core/config.js";
-import { refreshFilesKeepFilter } from "../file-list/filters.js";
-import { showConfirmModal } from "../modals/confirm.js";
-import { GetModRotation, ManualRotateMods, SetModRotation } from "../../../../wailsjs/go/app/App";
+import {
+  button,
+  close,
+  done,
+  hint,
+  line,
+  modal,
+  node,
+  openLibrary,
+  persist,
+  runRotation,
+  select,
+} from "./library-ui.js";
+import {
+  GetModRotation,
+  ManualRotateMods,
+  SetModRotation,
+} from "../../../../wailsjs/go/app/App";
 
-const ROTATION_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon-svg">
-  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
-  <path d="M3 3v5h5"></path>
-  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
-  <path d="M16 21h5v-5"></path>
-</svg>`;
+const modes = [
+  ["solo", "单人轮换", "按角色子标签轮换，使用组合包时先恢复单人建模。"],
+  ["pack", "整包轮换", "随机启用一个完整组合包，配套组件同步切换。"],
+  [
+    "cross",
+    "跨包轮换",
+    "8 个角色来自 8 个不同组合包，每包仅取一个单人主体。无法配齐时保持原状。",
+  ],
+  ["mixed", "混合轮换", "在整包方案和单人方案之间随机选择。"],
+];
 
 export async function manualRotate(type) {
   try {
-    document.getElementById("confirm-modal")?.classList.add("hidden");
-    showLoadingScreen();
-
-    let config = {
-      enableCharacters: false,
-      enableWeapons: false,
-    };
-
-    let typeName = "";
-    if (type === "weapon") {
-      config.enableWeapons = true;
-      typeName = "武器";
-    } else if (type === "character") {
-      config.enableCharacters = true;
-      typeName = "人物";
-    } else {
-      config.enableCharacters = true;
-      config.enableWeapons = true;
-      typeName = "所有";
-    }
-
-    updateLoadingMessage(`正在执行${typeName}轮换...`);
-    await ManualRotateMods(config);
-    await refreshFilesKeepFilter();
-
-    showMainScreen();
-    showNotification(`${typeName}轮换已完成`, "success");
+    await ManualRotateMods({
+      enableCharacters: type !== "weapon",
+      enableWeapons: type !== "character",
+    });
   } catch (e) {
-    showMainScreen();
-    console.error("手动轮换失败:", e);
+    showError("轮换失败：" + e);
   }
 }
 
+let legacy = {};
 export async function initModRotationState() {
-  if (typeof GetModRotation !== "function") {
-    console.warn("后端 GetModRotation 方法不可用");
-    return;
-  }
-
-  const config = getConfig();
-  let rotationConfig = config.modRotationConfig;
-
-  if (!rotationConfig) {
-    const enabled = config.modRotationEnabled || false;
-    rotationConfig = {
-      enableCharacters: enabled,
-      enableWeapons: enabled,
-    };
-  }
-
   try {
-    rotationConfig = await GetModRotation();
-    config.modRotationConfig = rotationConfig;
-    saveConfig(config);
-    updateModRotationUI(rotationConfig);
+    legacy = await GetModRotation();
+    updateModRotationUI();
   } catch (e) {
-    console.error("初始化Mod轮换状态失败:", e);
+    showError("读取轮换配置失败：" + e);
   }
 }
-
-export function updateModRotationUI(config) {
+export function updateModRotationUI() {
   const btn = document.getElementById("mod-rotation-btn");
   if (!btn) return;
-
-  const charEnabled = config.enableCharacters;
-  const weaponEnabled = config.enableWeapons;
-  const anyEnabled = charEnabled || weaponEnabled;
-
-  if (anyEnabled) {
-    btn.classList.add("btn-rotation-enabled");
-    btn.classList.remove("btn-outline");
-
-    let text = "轮换已启用";
-    if (charEnabled && weaponEnabled) {
-      text = "轮换已启用";
-    } else if (charEnabled) {
-      text = "人物轮换已启用";
-    } else if (weaponEnabled) {
-      text = "武器轮换已启用";
-    }
-
-    btn.innerHTML = `<span class="icon">${ROTATION_ICON_SVG}</span> ${text}`;
-  } else {
-    btn.classList.remove("btn-rotation-enabled");
-    btn.classList.add("btn-outline");
-    btn.innerHTML = `<span class="icon">${ROTATION_ICON_SVG}</span> 轮换已关闭`;
-  }
+  const n =
+    (appState.modLibrary?.auto.length || 0) +
+    Number(!!legacy.enableCharacters) +
+    Number(!!legacy.enableWeapons);
+  btn.classList.toggle("btn-rotation-enabled", n > 0);
+  btn.classList.toggle("btn-outline", !n);
+  btn.lastChild.textContent = n ? " 轮换已启用 (" + n + ")" : " 轮换已关闭";
 }
-
-export async function toggleModRotation() {
-  if (typeof SetModRotation !== "function") {
-    showError("功能暂不可用：后端未实现轮换接口");
-    return;
-  }
-
-  const config = getConfig();
-  let currentConfig = config.modRotationConfig;
-  if (!currentConfig) {
-    const enabled = config.modRotationEnabled || false;
-    currentConfig = {
-      enableCharacters: enabled,
-      enableWeapons: enabled,
-    };
-  }
-
-  const htmlContent = `
-    <div class="rotation-settings">
-      <p class="rotation-title">请选择要启用的轮换类型：</p>
-      <div class="rotation-options">
-        <label class="rotation-option-item">
-          <span class="option-label">人物轮换</span>
-          <div class="rotation-switch">
-            <input type="checkbox" id="rotation-char-check" ${currentConfig.enableCharacters ? "checked" : ""}>
-            <span class="rotation-slider round"></span>
-          </div>
-        </label>
-        <label class="rotation-option-item">
-          <span class="option-label">武器轮换</span>
-          <div class="rotation-switch">
-            <input type="checkbox" id="rotation-weapon-check" ${currentConfig.enableWeapons ? "checked" : ""}>
-            <span class="rotation-slider round"></span>
-          </div>
-        </label>
-        <div style="margin-top: 8px; border-top: 1px solid var(--border-light); padding-top: 12px; display: flex; gap: 10px;">
-           <button onclick="window.manualRotate('character')" class="btn btn-outline btn-small" style="flex: 1; justify-content: center;">
-             <span class="icon">
-               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon-svg"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-             </span> 手动轮换人物
-           </button>
-           <button onclick="window.manualRotate('weapon')" class="btn btn-outline btn-small" style="flex: 1; justify-content: center;">
-             <span class="icon">
-               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon-svg"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg>
-             </span> 手动轮换武器
-           </button>
-        </div>
-        <div style="font-size: 0.85em; color: var(--text-tertiary); margin-top: 6px; text-align: center;">即便未开启自动轮换，也可以手动执行</div>
-      </div>
-      <div class="rotation-desc-container">
-        <p>开启后，每次启动游戏将自动从已安装的Mod中随机选择并替换。</p>
-        <p>系统会按具体子分类（如 AK47、M16、Nick 等）进行随机，确保每个子分类只有一个 Mod 生效。</p>
-        <p><strong>注意：仅当某个子分类至少有一个Mod处于启用状态时，该分类才会参与轮换。</strong></p>
-        <p>若都不选择，则相当于关闭轮换功能。</p>
-      </div>
-    </div>
-  `;
-
-  showConfirmModal(
-    "设置Mod随机轮换",
-    htmlContent,
-    async () => {
-      const charCheck = document.getElementById("rotation-char-check");
-      const weaponCheck = document.getElementById("rotation-weapon-check");
-
-      const newConfig = {
-        enableCharacters: charCheck ? charCheck.checked : false,
-        enableWeapons: weaponCheck ? weaponCheck.checked : false,
+export function toggleModRotation() {
+  openLibrary((lib) => {
+    const flags = { ...legacy };
+    const auto = new Set(lib.auto);
+    const mode = select("幸存者建模模式", modes, lib.mode);
+    const explain = hint("");
+    mode.onchange = () =>
+      (explain.textContent = modes.find((m) => m[0] === mode.value)[2]);
+    mode.onchange();
+    const list = [];
+    function option(id, name, field) {
+      const input = node("input", "");
+      input.type = "checkbox";
+      input.checked = field ? !!flags[field] : auto.has(id);
+      input.setAttribute("aria-label", name + "启动轮换");
+      input.onchange = () => {
+        if (field) flags[field] = input.checked;
+        else if (input.checked) auto.add(id);
+        else auto.delete(id);
       };
-
-      try {
-        config.modRotationConfig = newConfig;
-        config.modRotationEnabled =
-          newConfig.enableCharacters || newConfig.enableWeapons;
-        saveConfig(config);
-        await SetModRotation(newConfig);
-        updateModRotationUI(newConfig);
-
-        if (newConfig.enableCharacters || newConfig.enableWeapons) {
-          showNotification("Mod随机轮换设置已更新", "success");
-        } else {
-          showNotification("Mod随机轮换已关闭", "info");
-        }
-      } catch (e) {
-        showError("操作失败: " + e);
-      }
-    },
-    true
-  );
+      const count = Object.values(lib.classes).filter((c) => c === id).length;
+      const run = button("手动轮换", () =>
+        runRotation(lib, id, mode.value, "", toggleModRotation)
+      );
+      run.setAttribute("aria-label", "手动轮换" + name);
+      list.push(
+        line(
+          node("strong", "", name),
+          hint(field ? "原版" : count + " 个文件"),
+          node("label", "", input, " 启动时"),
+          run
+        )
+      );
+      if (id === "survivor") list.push(line(mode, explain));
+    }
+    for (const c of lib.categories) option(c.id, c.name);
+    list.push(hint("以下原版开关沿用全局配置，只处理从未手动分类的文件。"));
+    option("character", "人物", "enableCharacters");
+    option("weapon", "武器", "enableWeapons");
+    modal(
+      "设置 MOD 随机轮换",
+      [
+        hint(
+          "手动轮换立即生效。启动和连接服务器时仅轮换已保存的勾选项。全部禁用的分组会跳过。"
+        ),
+        ...list,
+      ],
+      [
+        button("取消", close),
+        button(
+          "保存",
+          async () => {
+            await persist(lib, (d) => {
+              d.mode = mode.value;
+              d.auto = [...auto];
+            });
+            await SetModRotation(flags);
+            legacy = flags;
+            const config = getConfig();
+            config.modRotationConfig = flags;
+            config.modRotationEnabled =
+              flags.enableCharacters || flags.enableWeapons;
+            saveConfig(config);
+            updateModRotationUI();
+            done("轮换设置已保存");
+          },
+          "primary"
+        ),
+      ]
+    );
+  });
 }

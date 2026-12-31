@@ -262,6 +262,10 @@ export function GetMirrorsWithLatency() {
   return window['go']['app']['App']['GetMirrorsWithLatency']();
 }
 
+export function GetModLibrary() {
+  return window['go']['app']['App']['GetModLibrary']();
+}
+
 export function GetModRotation() {
   return window['go']['app']['App']['GetModRotation']();
 }
@@ -558,6 +562,10 @@ export function RevokeMCPToken() {
   return window['go']['app']['App']['RevokeMCPToken']();
 }
 
+export function RotateCategory(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['app']['App']['RotateCategory'](arg1, arg2, arg3, arg4, arg5);
+}
+
 export function RotateMCPToken() {
   return window['go']['app']['App']['RotateMCPToken']();
 }
@@ -568,6 +576,10 @@ export function RotateMods() {
 
 export function SaveAppConfig(arg1) {
   return window['go']['app']['App']['SaveAppConfig'](arg1);
+}
+
+export function SaveModLibrary(arg1) {
+  return window['go']['app']['App']['SaveModLibrary'](arg1);
 }
 
 export function SaveServerStorage(arg1) {
@@ -764,6 +776,10 @@ export function ToggleVPKVisibility(arg1) {
 
 export function TranslateWorkshopDescription(arg1) {
   return window['go']['app']['App']['TranslateWorkshopDescription'](arg1);
+}
+
+export function TranslateWorkshopDescriptionBatch(arg1) {
+  return window['go']['app']['App']['TranslateWorkshopDescriptionBatch'](arg1);
 }
 
 export function UnpackVPKFile(arg1, arg2) {

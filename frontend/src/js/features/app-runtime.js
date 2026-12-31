@@ -137,6 +137,8 @@ import {
 } from "./downloads/workshop-modal.js";
 import { initDownloadsPage, selectDownloadsTab } from "./downloads/downloads-page.js";
 import { setupTaskEvents, setupClearCompletedTasks } from "./downloads/task-list.js";
+import { setupCategories } from "./mods/categories.js";
+import { joinPack, openPacks } from "./mods/mod-packs.js";
 import { setupWorkshopHistory } from "./downloads/workshop-history.js";
 import { openSetTagsModal, setupTagModalListeners } from "./file-list/tags.js";
 import {
@@ -900,6 +902,12 @@ function setupBatchActionEvents() {
   }
 
   const batchSetTagsBtn = document.getElementById("batch-set-tags-btn");
+  setupCategories();
+  document.getElementById("manage-packs").onclick = () => openPacks();
+  document.getElementById("batch-create-pack").onclick = () => {
+    closeBatchDropdown();
+    joinPack(undefined, true);
+  };
   if (batchSetTagsBtn) {
     batchSetTagsBtn.addEventListener("click", () => {
       closeBatchDropdown();

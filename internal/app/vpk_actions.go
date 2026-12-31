@@ -173,7 +173,7 @@ func (a *App) ToggleVPKVisibility(filePath string) (string, error) {
 		return "", fmt.Errorf("目标文件已存在: %s", newFilename)
 	}
 
-	if err := a.moveVPKWithSidecars(filePath, newPath); err != nil {
+	if err := a.moveLibraryEntryLocked(filePath, newPath, a.moveVPKWithSidecars); err != nil {
 		return "", err
 	}
 	a.updateCompletedDownloadTaskPath(filePath, newPath)
@@ -240,7 +240,7 @@ func (a *App) setVPKTagsLocked(filePath string, primaryTag string, secondaryTags
 		return filePath, nil
 	}
 
-	if err := move(filePath, newPath); err != nil {
+	if err := a.moveLibraryEntryLocked(filePath, newPath, move); err != nil {
 		return "", err
 	}
 	a.moveModUpdateIgnore(filePath, newPath)
@@ -333,7 +333,7 @@ func (a *App) renameVPKFileLocked(filePath string, newFilename string, move func
 		return "", err
 	}
 
-	if err := move(filePath, newPath); err != nil {
+	if err := a.moveLibraryEntryLocked(filePath, newPath, move); err != nil {
 		return "", err
 	}
 	a.moveModUpdateIgnore(filePath, newPath)
