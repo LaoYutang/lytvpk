@@ -19,7 +19,7 @@ export function createSettingsDropdown({ id, label, description, values, format,
   trigger.setAttribute("aria-expanded", "false");
   trigger.setAttribute("aria-controls", menu.id);
   trigger.setAttribute("aria-labelledby", `${label.id} ${text.id}`);
-  trigger.setAttribute("aria-describedby", description.id);
+  if (description) trigger.setAttribute("aria-describedby", description.id);
   const options = values.map((value) => {
     const option = document.createElement("button");
     option.className = "select-option";

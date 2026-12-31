@@ -795,6 +795,130 @@ export namespace app {
 	        this.latency = source["latency"];
 	    }
 	}
+	export class ModCategory {
+	    id: string;
+	    name: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ModCategory(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	    }
+	}
+	export class ModPart {
+	    file: string;
+	    kind: string;
+	    use: boolean;
+	    group?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ModPart(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.file = source["file"];
+	        this.kind = source["kind"];
+	        this.use = source["use"];
+	        this.group = source["group"];
+	    }
+	}
+	export class ModPack {
+	    id: string;
+	    name: string;
+	    parts: ModPart[];
+	    type: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ModPack(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.parts = this.convertValues(source["parts"], ModPart);
+	        this.type = source["type"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ModLibrary {
+	    root: string;
+	    revision: number;
+	    categories: ModCategory[];
+	    packTypes: ModCategory[];
+	    classes: Record<string, string>;
+	    roles: Record<string, string>;
+	    packs: ModPack[];
+	    auto: string[];
+	    mode: string;
+	    active: string;
+	    previous: string[];
+	    backups: Record<string, any>;
+	    picks: Record<string, string>;
+	
+	    static createFrom(source: any = {}) {
+	        return new ModLibrary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.root = source["root"];
+	        this.revision = source["revision"];
+	        this.categories = this.convertValues(source["categories"], ModCategory);
+	        this.packTypes = this.convertValues(source["packTypes"], ModCategory);
+	        this.classes = source["classes"];
+	        this.roles = source["roles"];
+	        this.packs = this.convertValues(source["packs"], ModPack);
+	        this.auto = source["auto"];
+	        this.mode = source["mode"];
+	        this.active = source["active"];
+	        this.previous = source["previous"];
+	        this.backups = source["backups"];
+	        this.picks = source["picks"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
 	export class ModUpdateItem {
 	    path: string;
 	    workshop_id: string;
@@ -1916,6 +2040,8 @@ export namespace app {
 	    current_ver: string;
 	    release_note: string;
 	    download_url: string;
+	    metadata_source: string;
+	    has_official_digest: boolean;
 	    error?: string;
 	
 	    static createFrom(source: any = {}) {
@@ -1929,6 +2055,8 @@ export namespace app {
 	        this.current_ver = source["current_ver"];
 	        this.release_note = source["release_note"];
 	        this.download_url = source["download_url"];
+	        this.metadata_source = source["metadata_source"];
+	        this.has_official_digest = source["has_official_digest"];
 	        this.error = source["error"];
 	    }
 	}

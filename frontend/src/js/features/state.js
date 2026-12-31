@@ -14,6 +14,9 @@ export function setDefaultDirectory(directory) {
 // 应用状态
 export const appState = {
   allVpkFiles: [],
+  modLibrary: null,
+  packExpansion: new Map(),
+  categoryFilter: "",
   installedWorkshopIds: new Set(),
   workshopInstallationStatus: "unknown",
   vpkFiles: [],

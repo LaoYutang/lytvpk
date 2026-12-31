@@ -136,6 +136,8 @@ export function GetMirrorsInitial():Promise<Array<app.MirrorWithLatency>>;
 
 export function GetMirrorsWithLatency():Promise<Array<app.MirrorWithLatency>>;
 
+export function GetModLibrary():Promise<app.ModLibrary>;
+
 export function GetModRotation():Promise<app.RotationConfig>;
 
 export function GetModUpdateSnapshot():Promise<app.ModUpdateSnapshot>;
@@ -284,11 +286,15 @@ export function RetryPanelMapUpload(arg1:string):Promise<void>;
 
 export function RevokeMCPToken():Promise<app.MCPStatus>;
 
+export function RotateCategory(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string):Promise<Array<string>>;
+
 export function RotateMCPToken():Promise<string>;
 
 export function RotateMods():Promise<void>;
 
 export function SaveAppConfig(arg1:app.ConfigFile):Promise<void>;
+
+export function SaveModLibrary(arg1:app.ModLibrary):Promise<app.ModLibrary>;
 
 export function SaveServerStorage(arg1:app.ServerStorage):Promise<void>;
 
@@ -387,6 +393,8 @@ export function ToggleVPKFile(arg1:string):Promise<void>;
 export function ToggleVPKVisibility(arg1:string):Promise<string>;
 
 export function TranslateWorkshopDescription(arg1:string):Promise<app.WorkshopTranslationResult>;
+
+export function TranslateWorkshopDescriptionBatch(arg1:Array<string>):Promise<Array<string>>;
 
 export function UnpackVPKFile(arg1:string,arg2:string):Promise<app.VPKUnpackResult>;
 

@@ -24,12 +24,10 @@ import { moveWorkshopFilesToAddons } from "./operations.js";
 
 export function selectAll() {
   const checkboxes = document.querySelectorAll(".file-checkbox");
-  checkboxes.forEach((checkbox, index) => {
+  checkboxes.forEach((checkbox) => {
     checkbox.checked = true;
-    const file = appState.vpkFiles[index];
-    if (file) {
-      toggleFileSelection(file.path, true);
-    }
+    const path = checkbox.closest(".file-item, .file-card")?.dataset.path;
+    if (path) toggleFileSelection(path, true);
   });
 }
 
@@ -452,10 +450,8 @@ function updateSingleFileDisplay(file) {
 
 export function syncSelectedFiles() {
   const checkboxes = document.querySelectorAll(".file-checkbox");
-  checkboxes.forEach((checkbox, index) => {
-    const file = appState.vpkFiles[index];
-    if (file) {
-      checkbox.checked = appState.selectedFiles.has(file.path);
-    }
+  checkboxes.forEach((checkbox) => {
+    const path = checkbox.closest(".file-item, .file-card")?.dataset.path;
+    checkbox.checked = appState.selectedFiles.has(path);
   });
 }

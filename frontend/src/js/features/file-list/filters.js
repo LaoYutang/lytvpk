@@ -4,7 +4,7 @@ import { renderFileList } from "./render.js";
 import { createTextElement, getLocationDisplayName } from "../../core/utils.js";
 import { applySort, refreshSortData, saveSortPreference, updateSortButtonUI } from "./sorting.js";
 import { resetBoxSelection } from "./box-selection.js";
-import { GetPrimaryTags, GetSecondaryTags, SearchVPKFiles, ScanVPKFiles, GetVPKFiles, GetRootDirectory, SetRootDirectory, ValidateDirectory } from "../../../../wailsjs/go/app/App";
+import { GetPrimaryTags, GetSecondaryTags, SearchVPKFiles, ScanVPKFiles, GetVPKFiles, GetRootDirectory, SetRootDirectory, ValidateDirectory, GetModLibrary } from "../../../../wailsjs/go/app/App";
 import { createFileScanCoordinator } from "./scan.js";
 import { setWorkshopInstallationState } from "../workshop/installed.js";
 
@@ -587,6 +587,7 @@ export async function resetFilters() {
   try {
     document.getElementById("search-input").value = "";
     appState.searchQuery = "";
+    appState.categoryFilter = "";
 
     document.querySelectorAll(".primary-tag-btn").forEach((btn) => {
       btn.classList.remove("active");
@@ -666,6 +667,12 @@ export async function performSearch(isCurrent = () => true) {
       );
     }
 
+    if (appState.categoryFilter) {
+      appState.vpkFiles = appState.vpkFiles.filter((file) => {
+        const id = file.location === "workshop" ? null : appState.modLibrary?.classes[file.name];
+        return (id || "none") === appState.categoryFilter;
+      });
+    }
     applySort(appState.vpkFiles);
     renderFileList();
     updateStatusBar();
@@ -720,23 +727,31 @@ const fileScanCoordinator = createFileScanCoordinator({
     }
     if (appState.currentDirectory !== directory) {
       appState.allVpkFiles = [];
+      appState.categoryFilter = "";
+      appState.modLibrary = null;
       appState.vpkFiles = [];
       appState.selectedFiles.clear();
     }
     appState.currentDirectory = directory;
     await ScanVPKFiles();
     if (!isCurrent()) return null;
-    const [files, primaryTags] = await Promise.all([
+    const [files, primaryTags, library] = await Promise.all([
       GetVPKFiles(),
       GetPrimaryTags(),
+      GetModLibrary().catch((error) => {
+        if (isCurrent()) showError("加载分类失败：" + error);
+        return null;
+      }),
     ]);
-    return { files, primaryTags };
+    return { files, primaryTags, library };
   },
-  async apply({ files, primaryTags }, isCurrent) {
+  async apply({ files, primaryTags, library }, isCurrent) {
     await refreshSortData();
     if (!isCurrent()) return;
     applySort(files);
     appState.allVpkFiles = files;
+    appState.modLibrary = library;
+    if (!library) appState.categoryFilter = "";
     appState.primaryTags = primaryTags;
     // Read current controls instead of restoring a stale filter snapshot if the
     // user changed the search while the filesystem scan was running.
